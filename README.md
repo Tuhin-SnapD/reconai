@@ -1,0 +1,145 @@
+# ReconAI
+
+**An AI-assisted payments ledger and reconciliation platform for financial operations.**
+
+ReconAI is designed to make payment processing, accounting, settlement reconciliation, and discrepancy investigation reliable and auditable. Its core is an immutable double-entry ledger. Deterministic services handle money movement and matching; an AI assistant gathers evidence and drafts recommendations for a human to review.
+
+> **Project status:** Architecture and implementation plan. Features described below are the target design and should not be considered implemented until their phase is complete.
+
+## Product goals
+
+- Preserve financial correctness with balanced, immutable, double-entry journals.
+- Process payment events safely under duplicate delivery, retries, and out-of-order arrival.
+- Reconcile internal ledger activity against gateway reports and bank settlement files.
+- Give operations teams traceable evidence and useful investigation workflows.
+- Keep AI recommendations reviewable and prevent AI systems from changing the ledger.
+- Make failures observable, recoverable, and safe to retry.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  UI[React operations dashboard] --> API[FastAPI]
+  GW[Gateway webhooks] --> API
+  API --> DB[(PostgreSQL)]
+  API --> Redis[(Redis)]
+  DB --> OUT[Transactional outbox]
+  OUT --> K[Kafka]
+  K --> PW[Payment worker]
+  K --> RW[Reconciliation worker]
+  K --> IW[Investigation worker]
+  K --> AW[Adjustment worker]
+  PW --> DB
+  RW --> DB
+  IW --> DB
+  IW --> LLM[LLM provider adapter]
+  AW --> DB
+  API -. traces and metrics .-> OBS[OpenTelemetry]
+  PW -. traces and metrics .-> OBS
+  RW -. traces and metrics .-> OBS
+  IW -. traces and metrics .-> OBS
+  OBS --> P[Prometheus]
+  P --> G[Grafana]
+```
+
+PostgreSQL is the system of record for payments, ledger postings, reconciliation results, approvals, and audit history. Kafka transports asynchronous work using at-least-once delivery. The transactional outbox prevents a committed database change from being lost before publication; consumer inbox records make replays safe. Redis may support caching, rate limiting, and short-lived coordination, but never determines whether money moved.
+
+The initial implementation is a modular Python application with separate API and worker processes. This keeps domain rules centralized while allowing asynchronous workloads to scale independently.
+
+## Financial model
+
+Each posted ledger transaction contains one or more debit and credit entries in a single currency. Amounts use Python `Decimal` and PostgreSQL `NUMERIC`; floating-point arithmetic is not used for money.
+
+The posting boundary enforces these invariants:
+
+1. Total debits equal total credits for every posted transaction and currency.
+2. Posted transactions and entries are immutable. Corrections use compensating transactions that reference the original.
+3. A posting, its account balance projection updates, and its source reference commit atomically.
+4. Duplicate source events cannot create duplicate financial postings.
+5. Concurrent postings lock affected accounts in a stable order. Ledger entries remain authoritative; balance snapshots are rebuildable projections.
+
+Payment lifecycle state is separate from accounting state. For example, an authorization may change payment state without posting a journal. Capture, refund, reversal, and settlement behavior is explicit and traceable. Foreign-exchange activity uses linked, balanced transactions and explicit clearing accounts rather than mixing currencies in one journal.
+
+## Reconciliation
+
+The first source adapter is CSV, with a normalized input model for adding gateway APIs and other settlement formats later. Ingestion validates file structure, retains a content hash, and records source row references. Matching uses stable transaction IDs and external references first, then amount, currency, timestamps, and settlement references. Partial or grouped settlements are represented explicitly.
+
+Each reconciliation batch persists its inputs, matching rules, evidence, and results. Differences are classified (for example, missing, duplicate, amount mismatch, timing difference, or unexpected fee), assigned severity, and tracked through investigation. Reconciliation never writes ledger adjustments automatically.
+
+## AI-assisted investigation
+
+The investigation agent operates through application-owned, read-scoped tools for transaction details, gateway events, settlement data, similar discrepancies, explanation drafting, and adjustment proposals. It has no arbitrary SQL capability and no ledger mutation tool.
+
+- Findings cite stable IDs for records retrieved from the database.
+- Reports distinguish verified facts from hypotheses and include confidence.
+- Provider timeouts, malformed output, missing evidence, and low confidence lead to retry or human escalation.
+- Every tool call and state transition is audited.
+- A proposed adjustment is validated against ledger rules and remains a draft until a separately authenticated, authorized human approves it.
+- Execution revalidates authorization, proposal state, accounting invariants, and prior execution in one atomic operation.
+
+The workflow is explicit: `queued → gathering evidence → analyzing → report ready / escalated → human review → approved / rejected → executed` (when applicable). The agent cannot approve its own recommendation.
+
+## Technology
+
+| Area | Planned technology |
+|---|---|
+| API and workers | Python 3.12+, FastAPI, SQLAlchemy 2, Pydantic |
+| Financial and operational data | PostgreSQL |
+| Event transport | Kafka, transactional outbox and consumer inbox |
+| Cache and coordination | Redis |
+| AI integration | Provider abstraction, structured outputs, controlled tool calling |
+| Web application | React, TypeScript, Tailwind CSS |
+| Observability | OpenTelemetry, Prometheus, Grafana, structured logs |
+| Testing | pytest, integration tests, Hypothesis, failure-injection scenarios |
+| Local infrastructure | Docker and Docker Compose |
+
+## Security and operations
+
+The design separates operator, investigator, approver, and administrator permissions. Approval is a distinct authenticated action; the proposal creator cannot approve their own proposal. Sensitive actions and state transitions are written to an append-only audit trail. Webhook signatures are verified against the raw request body. Secrets are supplied through the deployment environment or a secrets manager, never committed to source control.
+
+Correlation IDs and distributed traces connect API requests, outbox publication, Kafka consumers, database operations, and AI-provider calls. Operational dashboards are planned for payment latency, event retries and dead letters, reconciliation duration and mismatch classes, AI latency and failures, and approval turnaround time.
+
+## Repository layout
+
+The planned codebase will follow domain boundaries similar to:
+
+```text
+backend/
+  app/
+    api/             # HTTP routes, auth, request schemas
+    ledger/          # Accounts, journals, posting, balances
+    payments/        # Payment lifecycle and webhook ingestion
+    reconciliation/  # File adapters, matching, batches
+    investigations/  # AI tools, reports, workflow state
+    approvals/       # Authorization and adjustment execution
+    workers/         # Kafka consumers and outbox publisher
+    observability/   # Logging, metrics, tracing
+  migrations/
+  tests/
+frontend/            # React operations console
+infra/               # Compose, Prometheus, Grafana configuration
+docs/                # Architecture, schema, threat model, runbooks
+```
+
+## Implementation roadmap
+
+1. **Ledger foundation:** schema, account model, balanced posting, reversals, immutable entries, and balance reads.
+2. **Payment ingestion:** idempotency, signed webhooks, lifecycle transitions, outbox/inbox, retries, and dead letters.
+3. **Settlement and reconciliation:** CSV ingestion, deterministic matching, batches, evidence, and mismatch classifications.
+4. **AI investigation:** provider adapter, controlled tools, evidence-grounded reports, confidence, and escalation.
+5. **Approval and execution:** role-based access, human review, audit trail, and atomic idempotent adjustment posting.
+6. **Operations and hardening:** dashboard, observability, failure exercises, sample data, and deployment documentation.
+
+Each phase will add focused automated coverage for its invariants and failure cases before the next phase begins.
+
+## Documentation plan
+
+The project will include architecture and event-flow diagrams, an ER diagram and schema reference, ledger accounting rules, API contracts, AI tool and state-machine design, a threat model, failure and recovery guidance, test strategy, and local deployment instructions.
+
+## Current limitations
+
+This repository currently contains the project README and architecture baseline. The API, workers, database migrations, UI, dashboards, and runnable Docker Compose environment have not yet been implemented. The roadmap and technology choices describe the intended system, not completed functionality.
+
+## License
+
+No license has been selected yet. All rights are reserved unless and until a license is added.
