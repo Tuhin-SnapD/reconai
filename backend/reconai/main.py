@@ -1,0 +1,356 @@
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from uuid import UUID
+
+from fastapi import Depends, FastAPI, HTTPException, Query, status
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, selectinload
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
+
+from reconai.db import get_session
+from reconai.ledger.models import (
+    Account,
+    AccountBalanceSnapshot,
+    AccountType,
+    EntrySide,
+    LedgerTransaction,
+    TransactionStatus,
+)
+from reconai.ledger.service import (
+    AccountNotFound,
+    IdempotencyConflict,
+    InvalidPosting,
+    PostingLine,
+    PostingRequest,
+    create_account,
+    get_account_balance,
+    post_transaction,
+    reverse_transaction,
+    TransactionNotFound,
+)
+
+app = FastAPI(
+    title="ReconAI Ledger API",
+    version="0.1.0",
+    description="Double-entry ledger foundation for ReconAI.",
+)
+FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend-dist"
+if (FRONTEND_DIST / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")
+
+
+class AccountCreate(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=160)
+    currency: str = Field(min_length=3, max_length=3)
+    account_type: AccountType
+    normal_balance: EntrySide | None = None
+
+    @field_validator("currency")
+    @classmethod
+    def uppercase_currency(cls, value: str) -> str:
+        return value.upper()
+
+
+class AccountResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    code: str
+    name: str
+    currency: str
+    account_type: AccountType
+    normal_balance: EntrySide
+    is_active: bool
+
+
+class PostingLineInput(BaseModel):
+    account_id: UUID
+    side: EntrySide
+    amount: Decimal
+    memo: str | None = Field(default=None, max_length=250)
+
+    @field_validator("amount", mode="before")
+    @classmethod
+    def amount_must_be_decimal_string(cls, value):
+        if not isinstance(value, str):
+            raise ValueError("amount must be sent as a decimal string")
+        try:
+            return Decimal(value)
+        except InvalidOperation as exc:
+            raise ValueError("amount must be a valid decimal string") from exc
+
+
+class PostingInput(BaseModel):
+    currency: str = Field(min_length=3, max_length=3)
+    description: str = Field(min_length=1, max_length=500)
+    lines: list[PostingLineInput] = Field(min_length=2, max_length=1_000)
+    source_type: str | None = Field(default=None, max_length=64)
+    source_reference: str | None = Field(default=None, max_length=160)
+    reversal_of_id: UUID | None = None
+
+
+class LedgerEntryResponse(BaseModel):
+    id: UUID
+    account_id: UUID
+    line_number: int
+    side: EntrySide
+    amount: str
+    memo: str | None
+
+
+class LedgerTransactionResponse(BaseModel):
+    id: UUID
+    currency: str
+    status: str
+    description: str
+    source_type: str | None
+    source_reference: str | None
+    reversal_of_id: UUID | None
+    created_at: str
+    posted_at: str | None
+    entries: list[LedgerEntryResponse]
+
+
+class BalanceResponse(BaseModel):
+    account_id: UUID
+    currency: str
+    balance: str
+
+
+class AccountBalanceSummary(BaseModel):
+    id: UUID
+    code: str
+    name: str
+    currency: str
+    account_type: AccountType
+    normal_balance: EntrySide
+    is_active: bool
+    debit_total: str
+    credit_total: str
+    balance: str
+
+
+class ReversalInput(BaseModel):
+    source_type: str = Field(min_length=1, max_length=64)
+    source_reference: str = Field(min_length=1, max_length=160)
+    description: str = Field(min_length=1, max_length=500)
+
+
+def _transaction_response(transaction: LedgerTransaction) -> LedgerTransactionResponse:
+    return LedgerTransactionResponse(
+        id=transaction.id,
+        currency=transaction.currency,
+        status=transaction.status.value,
+        description=transaction.description,
+        source_type=transaction.source_type,
+        source_reference=transaction.source_reference,
+        reversal_of_id=transaction.reversal_of_id,
+        created_at=transaction.created_at.isoformat(),
+        posted_at=transaction.posted_at.isoformat() if transaction.posted_at else None,
+        entries=[
+            LedgerEntryResponse(
+                id=entry.id,
+                account_id=entry.account_id,
+                line_number=entry.line_number,
+                side=entry.side,
+                amount=format(entry.amount, "f"),
+                memo=entry.memo,
+            )
+            for entry in transaction.entries
+        ],
+    )
+
+
+@app.get("/", include_in_schema=False, response_class=HTMLResponse)
+def dashboard():
+    index_file = FRONTEND_DIST / "index.html"
+    if index_file.is_file():
+        return FileResponse(index_file)
+    return HTMLResponse(
+        '<!doctype html><html><body style="font:16px system-ui;background:#0c1016;color:#e7edf5;'
+        'padding:40px"><h1>ReconAI Ledger Operations</h1><p>The frontend bundle is not built yet.</p>'
+        '<p>Build the React client with <code>npm run build</code> in the frontend folder.</p>'
+        '<a style="color:#73d6bd" href="/docs">Open the API reference</a></body></html>'
+    )
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.post("/v1/accounts", response_model=AccountResponse, status_code=status.HTTP_201_CREATED)
+def create_ledger_account(
+    payload: AccountCreate,
+    session: Session = Depends(get_session),
+) -> Account:
+    try:
+        return create_account(
+            session,
+            code=payload.code,
+            name=payload.name,
+            currency=payload.currency,
+            account_type=payload.account_type,
+            normal_balance=payload.normal_balance,
+        )
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(status_code=409, detail="Account code already exists") from exc
+    except InvalidPosting as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/v1/accounts", response_model=list[AccountResponse])
+def list_ledger_accounts(session: Session = Depends(get_session)) -> list[Account]:
+    return list(session.scalars(select(Account).order_by(Account.code)).all())
+
+
+@app.get("/v1/accounts/summary", response_model=list[AccountBalanceSummary])
+def account_summaries(
+    currency: str | None = Query(default=None, min_length=3, max_length=3),
+    session: Session = Depends(get_session),
+) -> list[AccountBalanceSummary]:
+    statement = (
+        select(Account, AccountBalanceSnapshot)
+        .join(AccountBalanceSnapshot, AccountBalanceSnapshot.account_id == Account.id)
+        .where(Account.is_active.is_(True))
+        .order_by(Account.code)
+    )
+    if currency:
+        statement = statement.where(Account.currency == currency.upper())
+    summaries = []
+    for account, snapshot in session.execute(statement):
+        balance = (
+            snapshot.total_debits - snapshot.total_credits
+            if account.normal_balance is EntrySide.DEBIT
+            else snapshot.total_credits - snapshot.total_debits
+        )
+        summaries.append(
+            AccountBalanceSummary(
+                id=account.id,
+                code=account.code,
+                name=account.name,
+                currency=account.currency,
+                account_type=account.account_type,
+                normal_balance=account.normal_balance,
+                is_active=account.is_active,
+                debit_total=format(snapshot.total_debits, "f"),
+                credit_total=format(snapshot.total_credits, "f"),
+                balance=format(balance, "f"),
+            )
+        )
+    return summaries
+
+
+@app.get("/v1/accounts/{account_id}/balance", response_model=BalanceResponse)
+def account_balance(account_id: UUID, session: Session = Depends(get_session)) -> BalanceResponse:
+    try:
+        balance = get_account_balance(session, account_id)
+    except AccountNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    account = session.get(Account, account_id)
+    assert account is not None
+    return BalanceResponse(account_id=account_id, currency=account.currency, balance=str(balance))
+
+
+@app.post(
+    "/v1/ledger/transactions",
+    response_model=LedgerTransactionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def post_ledger_transaction(
+    payload: PostingInput,
+    session: Session = Depends(get_session),
+) -> LedgerTransactionResponse:
+    try:
+        transaction = post_transaction(
+            session,
+            PostingRequest(
+                currency=payload.currency,
+                description=payload.description,
+                source_type=payload.source_type,
+                source_reference=payload.source_reference,
+                reversal_of_id=payload.reversal_of_id,
+                lines=tuple(
+                    PostingLine(
+                        account_id=line.account_id,
+                        side=line.side,
+                        amount=line.amount,
+                        memo=line.memo,
+                    )
+                    for line in payload.lines
+                ),
+            ),
+        )
+        return _transaction_response(transaction)
+    except IdempotencyConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except AccountNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except InvalidPosting as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post(
+    "/v1/ledger/transactions/{transaction_id}/reversals",
+    response_model=LedgerTransactionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def reverse_ledger_transaction(
+    transaction_id: UUID,
+    payload: ReversalInput,
+    session: Session = Depends(get_session),
+) -> LedgerTransactionResponse:
+    try:
+        transaction = reverse_transaction(
+            session,
+            transaction_id=transaction_id,
+            source_type=payload.source_type,
+            source_reference=payload.source_reference,
+            description=payload.description,
+        )
+        return _transaction_response(transaction)
+    except (AccountNotFound, TransactionNotFound) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (IdempotencyConflict, InvalidPosting) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.get("/v1/ledger/transactions/{transaction_id}", response_model=LedgerTransactionResponse)
+def get_ledger_transaction(
+    transaction_id: UUID,
+    session: Session = Depends(get_session),
+) -> LedgerTransactionResponse:
+    transaction = session.scalar(
+        select(LedgerTransaction).where(LedgerTransaction.id == transaction_id)
+    )
+    if transaction is None:
+        raise HTTPException(status_code=404, detail="Ledger transaction not found")
+    return _transaction_response(transaction)
+
+
+@app.get("/v1/ledger/transactions", response_model=list[LedgerTransactionResponse])
+def list_ledger_transactions(
+    currency: str | None = Query(default=None, min_length=3, max_length=3),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    session: Session = Depends(get_session),
+) -> list[LedgerTransactionResponse]:
+    statement = (
+        select(LedgerTransaction)
+        .options(selectinload(LedgerTransaction.entries))
+        .where(LedgerTransaction.status == TransactionStatus.POSTED)
+        .order_by(LedgerTransaction.posted_at.desc(), LedgerTransaction.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    if currency:
+        statement = statement.where(LedgerTransaction.currency == currency.upper())
+    return [
+        _transaction_response(transaction)
+        for transaction in session.scalars(statement).all()
+    ]

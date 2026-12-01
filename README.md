@@ -4,7 +4,7 @@
 
 ReconAI is designed to make payment processing, accounting, settlement reconciliation, and discrepancy investigation reliable and auditable. Its core is an immutable double-entry ledger. Deterministic services handle money movement and matching; an AI assistant gathers evidence and drafts recommendations for a human to review.
 
-> **Project status:** Architecture and implementation plan. Features described below are the target design and should not be considered implemented until their phase is complete.
+> **Project status:** The Phase 1 ledger foundation and an initial operations dashboard are implemented. Payment ingestion, reconciliation, AI investigation, and approvals remain planned phases.
 
 ## Product goals
 
@@ -136,9 +136,41 @@ Each phase will add focused automated coverage for its invariants and failure ca
 
 The project will include architecture and event-flow diagrams, an ER diagram and schema reference, ledger accounting rules, API contracts, AI tool and state-machine design, a threat model, failure and recovery guidance, test strategy, and local deployment instructions.
 
+## Local development
+
+Requirements: Python 3.12+ and Docker with Docker Compose.
+
+Start the PostgreSQL database and API:
+
+```powershell
+docker compose up --build
+```
+
+The API applies Alembic migrations before starting. Visit `http://localhost:8000/docs` for the interactive API reference and `http://localhost:8000/health` for the health endpoint.
+
+Run the Phase 1 test suite locally:
+
+```powershell
+python -m pip install -e ".[dev]"
+$env:PYTHONPATH = "backend"
+python -m pytest
+```
+
+SQLite is used for fast domain tests. PostgreSQL integration tests verify deferred balancing constraints, posted-entry immutability, and concurrent idempotent posting. To run those checks, create a separate test database once, apply the migration, then run the suite:
+
+```powershell
+docker compose exec -T postgres createdb -U reconai reconai_test
+$env:DATABASE_URL = "postgresql+psycopg://reconai:local-dev-only@localhost:5432/reconai_test"
+$env:TEST_DATABASE_URL = $env:DATABASE_URL
+python -m alembic upgrade head
+python -m pytest
+```
+
+The PostgreSQL schema adds deferred database checks for balanced journals plus triggers that reject mutation of posted transactions and entries.
+
 ## Current limitations
 
-This repository currently contains the project README and architecture baseline. The API, workers, database migrations, UI, dashboards, and runnable Docker Compose environment have not yet been implemented. The roadmap and technology choices describe the intended system, not completed functionality.
+Phase 1 implements ledger accounts, balanced postings, idempotent source references, compensating reversals, rebuildable balance snapshots, PostgreSQL invariant triggers, basic ledger API routes, and deterministic unit/integration tests. The initial React dashboard provides overview, ledger, and account views at `/`; API documentation is available at `/docs`. Authentication and role-based access control, payment event processing, Kafka, Redis, reconciliation, AI investigation, adjustment approvals, and production Grafana dashboards are not yet implemented. Do not expose the current API publicly until authentication and deployment hardening are added.
 
 ## License
 
