@@ -7,6 +7,7 @@ from sqlalchemy.pool import StaticPool
 
 from reconai.db import Base
 from reconai.ledger.models import AccountType, EntrySide
+from reconai.payments import models as payment_models  # noqa: F401 - register payment metadata
 from reconai.ledger.service import create_account
 
 

@@ -19,12 +19,30 @@ services:
     build: .
     environment:
       DATABASE_URL: postgresql+psycopg://reconai:${POSTGRES_PASSWORD:-local-dev-only}@postgres:5432/reconai
+      RECONAI_WEBHOOK_SECRET: ${RECONAI_WEBHOOK_SECRET:-local-webhook-secret-change-me}
     depends_on:
       postgres:
         condition: service_healthy
     command: ["sh", "-c", "alembic upgrade head && uvicorn reconai.main:app --host 0.0.0.0 --port 8000"]
     ports:
       - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  payment-worker:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+psycopg://reconai:${POSTGRES_PASSWORD:-local-dev-only}@postgres:5432/reconai
+      RECONAI_CAPTURE_DEBIT_ACCOUNT_CODE: ${RECONAI_CAPTURE_DEBIT_ACCOUNT_CODE:-1300}
+      RECONAI_CAPTURE_CREDIT_ACCOUNT_CODE: ${RECONAI_CAPTURE_CREDIT_ACCOUNT_CODE:-2100}
+    depends_on:
+      api:
+        condition: service_healthy
+    command: ["python", "-m", "reconai.worker"]
 
 volumes:
   postgres_data:

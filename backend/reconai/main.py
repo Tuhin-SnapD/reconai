@@ -1,9 +1,11 @@
 from decimal import Decimal, InvalidOperation
+import os
 from pathlib import Path
+import re
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -31,6 +33,10 @@ from reconai.ledger.service import (
     reverse_transaction,
     TransactionNotFound,
 )
+from reconai.payments.models import Payment, PaymentEvent
+from reconai.payments.schemas import PaymentEventResponse, PaymentResponse, PaymentWebhookEvent
+from reconai.payments.security import verify_webhook_signature
+from reconai.payments.service import PaymentEventConflict, fingerprint_event_payload, ingest_event
 
 app = FastAPI(
     title="ReconAI Ledger API",
@@ -331,6 +337,95 @@ def get_ledger_transaction(
     if transaction is None:
         raise HTTPException(status_code=404, detail="Ledger transaction not found")
     return _transaction_response(transaction)
+
+
+@app.post("/v1/webhooks/{provider}", status_code=status.HTTP_202_ACCEPTED)
+async def receive_payment_webhook(
+    provider: str,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict[str, str | bool]:
+    provider = provider.lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", provider):
+        raise HTTPException(status_code=404, detail="Unknown payment provider")
+    secret = os.getenv("RECONAI_WEBHOOK_SECRET", "")
+    if not secret:
+        raise HTTPException(status_code=503, detail="Webhook verification is not configured")
+    body = await request.body()
+    if not verify_webhook_signature(secret, request.headers.get("X-ReconAI-Signature"), body):
+        raise HTTPException(status_code=401, detail="Invalid webhook signature")
+    try:
+        payload = PaymentWebhookEvent.model_validate_json(body)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=exc.errors(include_url=False, include_input=False),
+        ) from exc
+    try:
+        event, duplicate = ingest_event(
+            session,
+            provider=provider,
+            payload=payload,
+            payload_sha256=fingerprint_event_payload(payload),
+        )
+    except PaymentEventConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"event_id": event.event_id, "status": event.status, "duplicate": duplicate}
+
+
+@app.get("/v1/payments", response_model=list[PaymentResponse])
+def list_payments(
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    session: Session = Depends(get_session),
+) -> list[PaymentResponse]:
+    payments = session.scalars(
+        select(Payment).order_by(Payment.created_at.desc(), Payment.id.desc()).limit(limit).offset(offset)
+    ).all()
+    return [
+        PaymentResponse(
+            id=str(payment.id),
+            provider=payment.provider,
+            provider_payment_id=payment.provider_payment_id,
+            amount=format(payment.amount, "f"),
+            currency=payment.currency,
+            status=payment.status,
+            captured_amount=format(payment.captured_amount, "f"),
+            refunded_amount=format(payment.refunded_amount, "f"),
+            created_at=payment.created_at.isoformat(),
+        )
+        for payment in payments
+    ]
+
+
+@app.get("/v1/payment-events", response_model=list[PaymentEventResponse])
+def list_payment_events(
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    session: Session = Depends(get_session),
+) -> list[PaymentEventResponse]:
+    events = session.scalars(
+        select(PaymentEvent)
+        .order_by(PaymentEvent.received_at.desc(), PaymentEvent.id.desc())
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    return [
+        PaymentEventResponse(
+            id=str(event.id),
+            event_id=event.event_id,
+            provider=event.provider,
+            payment_id=str(event.payment_id),
+            event_type=event.event_type,
+            amount=format(event.amount, "f"),
+            status=event.status,
+            attempts=event.attempts,
+            last_error=event.last_error,
+            received_at=event.received_at.isoformat(),
+            processed_at=event.processed_at.isoformat() if event.processed_at else None,
+        )
+        for event in events
+    ]
 
 
 @app.get("/v1/ledger/transactions", response_model=list[LedgerTransactionResponse])

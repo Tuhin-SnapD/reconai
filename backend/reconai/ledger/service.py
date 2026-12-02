@@ -224,7 +224,8 @@ def post_transaction(session: Session, request: PostingRequest) -> LedgerTransac
     """Atomically post a balanced journal, owning the supplied session transaction."""
     currency, lines, fingerprint = _prepare_request(request)
     try:
-        with session.begin():
+        transaction_scope = session.begin_nested() if session.in_transaction() else session.begin()
+        with transaction_scope:
             existing = _existing_posting(session, request, fingerprint)
             if existing is not None:
                 return existing

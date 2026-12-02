@@ -28,7 +28,7 @@ import {
   X,
 } from "lucide-react";
 
-type View = "overview" | "ledger" | "accounts";
+type View = "overview" | "ledger" | "accounts" | "payments";
 type EntrySide = "debit" | "credit";
 type AccountType = "asset" | "liability" | "equity" | "revenue" | "expense" | "clearing";
 
@@ -65,6 +65,32 @@ type Transaction = {
   created_at: string;
   posted_at: string | null;
   entries: Entry[];
+};
+
+type Payment = {
+  id: string;
+  provider: string;
+  provider_payment_id: string;
+  amount: string;
+  currency: string;
+  status: string;
+  captured_amount: string;
+  refunded_amount: string;
+  created_at: string;
+};
+
+type PaymentEvent = {
+  id: string;
+  event_id: string;
+  provider: string;
+  payment_id: string;
+  event_type: string;
+  amount: string;
+  status: string;
+  attempts: number;
+  last_error: string | null;
+  received_at: string;
+  processed_at: string | null;
 };
 
 const api = async <T,>(path: string, init?: RequestInit): Promise<T> => {
@@ -131,6 +157,8 @@ function App() {
   const [currency, setCurrency] = useState("USD");
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [payments, setPayments] = useState<Payment[]>([]);
+  const [paymentEvents, setPaymentEvents] = useState<PaymentEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -145,12 +173,16 @@ function App() {
     setError(null);
     try {
       const query = new URLSearchParams({ currency, limit: "100" });
-      const [nextAccounts, nextTransactions] = await Promise.all([
+      const [nextAccounts, nextTransactions, nextPayments, nextPaymentEvents] = await Promise.all([
         api<Account[]>(`/v1/accounts/summary?currency=${currency}`),
         api<Transaction[]>(`/v1/ledger/transactions?${query.toString()}`),
+        api<Payment[]>("/v1/payments?limit=100"),
+        api<PaymentEvent[]>("/v1/payment-events?limit=100"),
       ]);
       setAccounts(nextAccounts);
       setTransactions(nextTransactions);
+      setPayments(nextPayments);
+      setPaymentEvents(nextPaymentEvents);
       setActiveTransaction((active) => active
         ? nextTransactions.find((transaction) => transaction.id === active.id) ?? active
         : null);
@@ -251,6 +283,7 @@ function App() {
   };
 
   const activeAccounts = accounts.filter((account) => account.is_active);
+  const paymentsInCurrency = payments.filter((payment) => payment.currency === currency);
   const readyForJournal = activeAccounts.length >= 2;
 
   return (
@@ -273,6 +306,7 @@ function App() {
           <NavButton active={view === "overview"} icon={<LayoutDashboard size={17} />} label="Overview" onClick={() => setView("overview")} />
           <NavButton active={view === "ledger"} icon={<BookOpen size={17} />} label="Ledger" onClick={() => setView("ledger")} count={transactions.length} />
           <NavButton active={view === "accounts"} icon={<Wallet size={17} />} label="Accounts" onClick={() => setView("accounts")} />
+          <NavButton active={view === "payments"} icon={<CreditCard size={17} />} label="Payments" onClick={() => setView("payments")} count={payments.length} />
           <button className="nav-item disabled" title="Planned for the next implementation phase"><FileCheck2 size={17} /><span>Reconciliation</span><small>SOON</small></button>
           <button className="nav-item disabled" title="Planned for the next implementation phase"><Sparkles size={17} /><span>AI investigations</span><small>SOON</small></button>
           <button className="nav-item disabled" title="Planned for the next implementation phase"><Fingerprint size={17} /><span>Audit trail</span><small>SOON</small></button>
@@ -310,8 +344,8 @@ function App() {
           <div className="page-heading">
             <div>
               <div className="eyebrow"><span className="eyebrow-line" /> FINANCIAL CONTROL CENTER</div>
-              <h1>{view === "overview" ? "Ledger operations" : view === "ledger" ? "Ledger explorer" : "Account directory"}</h1>
-              <p>{view === "overview" ? "A clear view of posted journals, balances, and account activity." : view === "ledger" ? "Review immutable journal entries and trace each posting to its source." : "Review account types, normal balances, and current positions."}</p>
+              <h1>{view === "overview" ? "Ledger operations" : view === "ledger" ? "Ledger explorer" : view === "accounts" ? "Account directory" : "Payment operations"}</h1>
+              <p>{view === "overview" ? "A clear view of posted journals, balances, and account activity." : view === "ledger" ? "Review immutable journal entries and trace each posting to its source." : view === "accounts" ? "Review account types, normal balances, and current positions." : "Track signed provider events, payment lifecycles, and ledger posting status."}</p>
             </div>
             <div className="heading-actions">
               <label className="currency-select-wrap" aria-label="Currency filter">
@@ -338,22 +372,28 @@ function App() {
           {error && <div className="alert alert-error"><ShieldCheck size={17} /><span>{error}</span><button onClick={() => setError(null)} aria-label="Dismiss error"><X size={15} /></button></div>}
           {notice && <div className="toast"><span className="toast-check"><Check size={14} /></span>{notice}</div>}
 
-          {loading ? <LoadingState /> : error && accounts.length === 0 && transactions.length === 0 ? <EmptyConnection onRetry={() => void refresh()} /> : (
+          {loading ? <LoadingState /> : error && accounts.length === 0 && transactions.length === 0 && payments.length === 0 ? <EmptyConnection onRetry={() => void refresh()} /> : (
             <>
-              <section className="metric-grid" aria-label="Ledger summary">
+              {view === "payments" ? <section className="metric-grid" aria-label="Payment summary">
+                <MetricCard icon={<CreditCard size={17} />} label="Payments in view" value={payments.length.toString()} hint="Most recent 100" accent="mint" />
+                <MetricCard icon={<ArrowDownLeft size={17} />} label="Captured value" value={formatMoney(addDecimals(paymentsInCurrency.map((payment) => payment.captured_amount)), currency)} hint={`${currency} across providers`} accent="blue" />
+                <MetricCard icon={<Activity size={17} />} label="Events awaiting attention" value={paymentEvents.filter((event) => event.status !== "processed").length.toString()} hint="Received, retrying, or dead-lettered" accent="amber" />
+                <MetricCard icon={<BadgeCheck size={17} />} label="Processed events" value={paymentEvents.filter((event) => event.status === "processed").length.toString()} hint="Recent event history" accent="violet" />
+              </section> : <section className="metric-grid" aria-label="Ledger summary">
                 <MetricCard icon={<BookOpen size={17} />} label="Posted journals" value={transactions.length.toString()} hint="Most recent 100" accent="mint" />
                 <MetricCard icon={<ArrowDownLeft size={17} />} label="Debits in view" value={formatMoney(debitVolume, currency)} hint="Selected currency · recent activity" accent="blue" />
                 <MetricCard icon={<ArrowUpRight size={17} />} label="Credits in view" value={formatMoney(creditVolume, currency)} hint="Must equal total debits" accent="violet" />
                 <MetricCard icon={<Wallet size={17} />} label="Active accounts" value={activeAccounts.length.toString()} hint={`${currency} account directory`} accent="amber" />
-              </section>
+              </section>}
 
               {view === "overview" && <Overview accounts={activeAccounts} transactions={transactions} onOpenTransaction={setActiveTransaction} onNavigate={setView} onAddAccount={() => setModal("account")} />}
               {view === "ledger" && <LedgerView transactions={filteredTransactions} search={search} onSearch={setSearch} onOpenTransaction={setActiveTransaction} />}
               {view === "accounts" && <AccountsView accounts={activeAccounts} onAddAccount={() => setModal("account")} />}
+              {view === "payments" && <PaymentsView payments={payments} events={paymentEvents} />}
             </>
           )}
 
-          <footer className="page-footer"><span><ShieldCheck size={14} /> Double-entry controls active</span><span>RECONAI LEDGER · PHASE 01</span></footer>
+          <footer className="page-footer"><span><ShieldCheck size={14} /> Double-entry controls active</span><span>RECONAI LEDGER · PHASE 02</span></footer>
         </div>
       </main>
 
@@ -365,7 +405,7 @@ function App() {
 }
 
 function viewLabel(view: View) {
-  return view === "overview" ? "Overview" : view === "ledger" ? "Ledger" : "Accounts";
+  return view === "overview" ? "Overview" : view === "ledger" ? "Ledger" : view === "accounts" ? "Accounts" : "Payments";
 }
 
 function NavButton({ active, icon, label, onClick, count }: { active: boolean; icon: React.ReactNode; label: string; onClick: () => void; count?: number }) {
@@ -492,6 +532,50 @@ function AccountsView({ accounts, onAddAccount }: { accounts: Account[]; onAddAc
       </table></div> : <EmptyTable title="No accounts for this currency" detail="Create a ledger account to begin posting." />}
     </section>
   );
+}
+
+function PaymentsView({ payments, events }: { payments: Payment[]; events: PaymentEvent[] }) {
+  return (
+    <section className="payments-layout">
+      <div className="panel ledger-panel">
+        <div className="panel-header">
+          <div><div className="section-kicker">PROVIDER LIFECYCLE</div><h2>Payments <span className="header-count">{payments.length}</span></h2></div>
+        </div>
+        {payments.length ? <div className="table-scroll"><table className="data-table payment-table">
+          <thead><tr><th>PAYMENT</th><th>PROVIDER</th><th>AMOUNT</th><th>CAPTURED</th><th>REFUNDED</th><th>STATUS</th></tr></thead>
+          <tbody>{payments.map((payment) => <tr key={payment.id} className="account-row">
+            <td><div className="transaction-title"><span className="transaction-type-icon"><CreditCard size={14} /></span><div><strong>{payment.provider_payment_id}</strong><span className="mono-id">{shortId(payment.id)}</span></div></div></td>
+            <td><span className="type-badge">{payment.provider}</span></td>
+            <td><strong className="amount-cell">{formatMoney(payment.amount, payment.currency)}</strong></td>
+            <td className="table-money">{formatMoney(payment.captured_amount, payment.currency)}</td>
+            <td className="table-money">{formatMoney(payment.refunded_amount, payment.currency)}</td>
+            <td><span className={`event-status ${payment.status}`}><i />{payment.status.replace(/_/g, " ")}</span></td>
+          </tr>)}</tbody>
+        </table></div> : <EmptyTable title="No payment events yet" detail="Verified provider webhooks will create payment records here." />}
+      </div>
+
+      <div className="panel ledger-panel event-panel">
+        <div className="panel-header">
+          <div><div className="section-kicker">SIGNED WEBHOOK INBOX</div><h2>Recent events <span className="header-count">{events.length}</span></h2></div>
+        </div>
+        {events.length ? <div className="event-list">{events.map((event) => (
+          <article className="event-row" key={event.id}>
+            <span className={`event-marker ${event.status}`}><Activity size={13} /></span>
+            <div className="event-copy">
+              <div className="event-title"><strong>{event.event_type.replace("payment.", "")}</strong><span className={`event-status ${event.status}`}><i />{event.status.replace(/_/g, " ")}</span></div>
+              <span className="event-meta">{event.provider} · {shortId(event.payment_id)} · {humanDate(event.received_at)}</span>
+              {event.last_error && <span className="event-error" title={event.last_error}>{event.last_error}</span>}
+            </div>
+            <div className="event-amount">{formatMoney(event.amount, payments.find((payment) => payment.id === event.payment_id)?.currency || currencyFallback(payments))}<small>{event.attempts} attempts</small></div>
+          </article>
+        ))}</div> : <EmptyTable title="Webhook inbox is clear" detail="Provider events will appear once signed deliveries arrive." />}
+      </div>
+    </section>
+  );
+}
+
+function currencyFallback(payments: Payment[]) {
+  return payments[0]?.currency || "USD";
 }
 
 function EmptyTable({ title, detail }: { title: string; detail: string }) {

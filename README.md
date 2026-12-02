@@ -4,7 +4,7 @@
 
 ReconAI is designed to make payment processing, accounting, settlement reconciliation, and discrepancy investigation reliable and auditable. Its core is an immutable double-entry ledger. Deterministic services handle money movement and matching; an AI assistant gathers evidence and drafts recommendations for a human to review.
 
-> **Project status:** The Phase 1 ledger foundation and an initial operations dashboard are implemented. Payment ingestion, reconciliation, AI investigation, and approvals remain planned phases.
+> **Project status:** Phases 1 and 2 are implemented: the immutable ledger foundation, signed payment webhook intake, an idempotent payment lifecycle, a transactional database outbox worker, and an operations dashboard. Settlement reconciliation, AI investigation, and human approvals remain planned phases.
 
 ## Product goals
 
@@ -146,9 +146,19 @@ Start the PostgreSQL database and API:
 docker compose up --build
 ```
 
-The API applies Alembic migrations before starting. Visit `http://localhost:8000/docs` for the interactive API reference and `http://localhost:8000/health` for the health endpoint.
+The API applies Alembic migrations before starting. The Compose stack includes PostgreSQL, the API/dashboard, and a payment outbox worker. Visit `http://localhost:8000/` for the operations dashboard, `http://localhost:8000/docs` for the interactive API reference, and `http://localhost:8000/health` for the health endpoint.
 
-Run the Phase 1 test suite locally:
+### Payment event intake
+
+`POST /v1/webhooks/{provider}` accepts ReconAI's normalized payment event envelope and requires an `X-ReconAI-Signature` header containing `sha256=<hex HMAC-SHA256 of the exact raw request body>`. Configure `RECONAI_WEBHOOK_SECRET` before sending events. The provider adapter contract intentionally normalizes provider-specific webhook formats before they reach the ledger.
+
+Supported event types are `payment.authorized`, `payment.captured`, `payment.refunded`, `payment.failed`, and `payment.cancelled`. Monetary values must be decimal strings. `event_id` is the provider's stable webhook identifier; `operation_id` is the stable capture/refund operation identifier when the provider supplies one. Replays with the same ID and payload are acknowledged without re-enqueueing. Reusing an ID with a different body is rejected.
+
+Create ledger accounts matching `RECONAI_CAPTURE_DEBIT_ACCOUNT_CODE` and `RECONAI_CAPTURE_CREDIT_ACCOUNT_CODE` before processing capture/refund events. Captures debit the configured account and credit the second account; refunds post the exact opposite entries. The worker locks outbox and payment rows, posts the ledger entry and marks the event processed in one database transaction, and retries failures with exponential backoff before moving the event to the dead-letter state. Authorization/failure/cancellation events update payment state without posting money. The worker uses PostgreSQL polling for this phase; Kafka transport is still planned.
+
+To create demo accounts and send a signed authorization plus capture through the running local stack, run `.\scripts\send_demo_payment.ps1` from PowerShell. It uses `RECONAI_WEBHOOK_SECRET` from the environment or local `.env` file and then prints the payment reference. The resulting sample journal is immutable ledger data in the local development database.
+
+Run the test suite locally:
 
 ```powershell
 python -m pip install -e ".[dev]"
@@ -156,7 +166,7 @@ $env:PYTHONPATH = "backend"
 python -m pytest
 ```
 
-SQLite is used for fast domain tests. PostgreSQL integration tests verify deferred balancing constraints, posted-entry immutability, and concurrent idempotent posting. To run those checks, create a separate test database once, apply the migration, then run the suite:
+SQLite is used for fast domain tests. PostgreSQL integration tests verify deferred balancing constraints, posted-entry immutability, concurrent idempotent posting, and concurrent outbox workers. To run those checks, create a separate test database once, apply the latest migration, then run the suite:
 
 ```powershell
 docker compose exec -T postgres createdb -U reconai reconai_test
@@ -170,7 +180,7 @@ The PostgreSQL schema adds deferred database checks for balanced journals plus t
 
 ## Current limitations
 
-Phase 1 implements ledger accounts, balanced postings, idempotent source references, compensating reversals, rebuildable balance snapshots, PostgreSQL invariant triggers, basic ledger API routes, and deterministic unit/integration tests. The initial React dashboard provides overview, ledger, and account views at `/`; API documentation is available at `/docs`. Authentication and role-based access control, payment event processing, Kafka, Redis, reconciliation, AI investigation, adjustment approvals, and production Grafana dashboards are not yet implemented. Do not expose the current API publicly until authentication and deployment hardening are added.
+Phases 1 and 2 implement ledger accounts, balanced postings, idempotent source references, compensating reversals, rebuildable balance snapshots, PostgreSQL invariant triggers, signed normalized webhook intake, duplicate event detection, payment lifecycle state, atomic outbox processing, retry/backoff and dead-letter status, and dashboard views for ledger, accounts, and payments. The payment worker uses PostgreSQL polling; Kafka/Redis, reconciliation batches and CSV matching, AI investigation, authenticated role-based approvals, distributed tracing, and production Grafana dashboards are not yet implemented. Webhook receipt uses HMAC authentication, but operator APIs do not yet have authentication or role-based authorization. Do not expose the current API publicly until those controls and deployment hardening are added.
 
 ## License
 
