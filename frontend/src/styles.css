@@ -229,6 +229,9 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .event-error { overflow: hidden; color: #dc9b93; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
 .event-amount { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; color: #cbd5dc; font-family: ui-monospace, monospace; font-size: 9px; white-space: nowrap; }
 .event-amount small { color: #697781; font-family: inherit; font-size: 7px; }
+.event-retry-button { display: inline-flex; align-items: center; gap: 4px; padding: 4px 7px; border: 1px solid rgba(222, 179, 108, .25); border-radius: 4px; color: #e1c58e; background: rgba(222, 179, 108, .07); font-size: 8px; cursor: pointer; }
+.event-retry-button:hover { border-color: rgba(222, 179, 108, .5); background: rgba(222, 179, 108, .13); }
+.form-intro-copy { margin: 0; color: #95a39f; font-size: 9px; line-height: 1.6; }
 .type-badge { padding: 4px 6px; border: 1px solid #313d47; border-radius: 4px; color: #a9b5be; background: rgba(77, 94, 107, .11); font-size: 8px; }
 .currency-cell { color: #aab7c0; font-family: ui-monospace, monospace; font-size: 9px; }
 .normal-balance { display: flex; align-items: center; gap: 6px; color: #9aa7b0; font-size: 8px; text-transform: capitalize; }

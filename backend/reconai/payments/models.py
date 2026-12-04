@@ -84,6 +84,9 @@ class OutboxEvent(Base):
     __tablename__ = "outbox_events"
     __table_args__ = (
         UniqueConstraint("payment_event_id", name="uq_outbox_payment_event"),
+        CheckConstraint("attempts >= 0", name="ck_outbox_attempts_nonnegative"),
+        CheckConstraint("consecutive_failures >= 0", name="ck_outbox_consecutive_failures_nonnegative"),
+        CheckConstraint("manual_retries >= 0", name="ck_outbox_manual_retries_nonnegative"),
         Index("ix_outbox_ready", "status", "available_at", "created_at"),
     )
 
@@ -95,6 +98,8 @@ class OutboxEvent(Base):
     payload: Mapped[dict] = mapped_column(JSON, nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False)
     attempts: Mapped[int] = mapped_column(default=0, nullable=False)
+    consecutive_failures: Mapped[int] = mapped_column(default=0, nullable=False)
+    manual_retries: Mapped[int] = mapped_column(default=0, nullable=False)
     available_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

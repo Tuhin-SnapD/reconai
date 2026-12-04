@@ -86,6 +86,7 @@ class PaymentEventResponse(BaseModel):
     amount: str
     status: str
     attempts: int
+    manual_retries: int
     last_error: str | None
     received_at: str
     processed_at: str | None

@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -33,10 +33,17 @@ from reconai.ledger.service import (
     reverse_transaction,
     TransactionNotFound,
 )
-from reconai.payments.models import Payment, PaymentEvent
+from reconai.payments.models import OutboxEvent, Payment, PaymentEvent
 from reconai.payments.schemas import PaymentEventResponse, PaymentResponse, PaymentWebhookEvent
-from reconai.payments.security import verify_webhook_signature
-from reconai.payments.service import PaymentEventConflict, fingerprint_event_payload, ingest_event
+from reconai.payments.security import verify_operations_key, verify_webhook_signature
+from reconai.payments.service import (
+    PaymentEventConflict,
+    PaymentEventNotDeadLetter,
+    PaymentEventNotFound,
+    fingerprint_event_payload,
+    ingest_event,
+    retry_dead_letter_event,
+)
 
 app = FastAPI(
     title="ReconAI Ledger API",
@@ -404,8 +411,9 @@ def list_payment_events(
     offset: int = Query(default=0, ge=0),
     session: Session = Depends(get_session),
 ) -> list[PaymentEventResponse]:
-    events = session.scalars(
-        select(PaymentEvent)
+    rows = session.execute(
+        select(PaymentEvent, OutboxEvent.manual_retries)
+        .join(OutboxEvent, OutboxEvent.payment_event_id == PaymentEvent.id)
         .order_by(PaymentEvent.received_at.desc(), PaymentEvent.id.desc())
         .limit(limit)
         .offset(offset)
@@ -420,12 +428,53 @@ def list_payment_events(
             amount=format(event.amount, "f"),
             status=event.status,
             attempts=event.attempts,
+            manual_retries=manual_retries,
             last_error=event.last_error,
             received_at=event.received_at.isoformat(),
             processed_at=event.processed_at.isoformat() if event.processed_at else None,
         )
-        for event in events
+        for event, manual_retries in rows
     ]
+
+
+@app.post(
+    "/v1/payment-events/{event_id}/retry",
+    response_model=PaymentEventResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def redrive_payment_event(
+    event_id: UUID,
+    x_operations_key: str | None = Header(default=None, alias="X-ReconAI-Operations-Key"),
+    session: Session = Depends(get_session),
+) -> PaymentEventResponse:
+    operations_secret = os.getenv("RECONAI_OPERATIONS_SECRET", "")
+    if not operations_secret:
+        raise HTTPException(status_code=503, detail="Operations key is not configured")
+    if not verify_operations_key(operations_secret, x_operations_key):
+        raise HTTPException(status_code=401, detail="Invalid operations key")
+    try:
+        event = retry_dead_letter_event(session, event_id)
+    except PaymentEventNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PaymentEventNotDeadLetter as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    manual_retries = session.scalar(
+        select(OutboxEvent.manual_retries).where(OutboxEvent.payment_event_id == event.id)
+    ) or 0
+    return PaymentEventResponse(
+        id=str(event.id),
+        event_id=event.event_id,
+        provider=event.provider,
+        payment_id=str(event.payment_id),
+        event_type=event.event_type,
+        amount=format(event.amount, "f"),
+        status=event.status,
+        attempts=event.attempts,
+        manual_retries=manual_retries,
+        last_error=event.last_error,
+        received_at=event.received_at.isoformat(),
+        processed_at=event.processed_at.isoformat() if event.processed_at else None,
+    )
 
 
 @app.get("/v1/ledger/transactions", response_model=list[LedgerTransactionResponse])

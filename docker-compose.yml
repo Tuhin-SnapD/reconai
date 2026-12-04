@@ -20,6 +20,7 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://reconai:${POSTGRES_PASSWORD:-local-dev-only}@postgres:5432/reconai
       RECONAI_WEBHOOK_SECRET: ${RECONAI_WEBHOOK_SECRET:-local-webhook-secret-change-me}
+      RECONAI_OPERATIONS_SECRET: ${RECONAI_OPERATIONS_SECRET:-local-operations-secret-change-me}
     depends_on:
       postgres:
         condition: service_healthy

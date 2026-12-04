@@ -13,9 +13,11 @@ from reconai.payments.models import OutboxEvent, Payment, PaymentEvent
 from reconai.payments.schemas import PaymentWebhookEvent
 from reconai.payments.security import sha256_hmac, verify_webhook_signature
 from reconai.payments.service import (
+    MAX_ATTEMPTS,
     PaymentEventConflict,
     ingest_event,
     process_next_event,
+    retry_dead_letter_event,
 )
 from reconai.main import app
 
@@ -243,3 +245,84 @@ def test_out_of_order_refund_is_retried_without_financial_posting(session: Sessi
         now=datetime.now(UTC) + timedelta(seconds=2),
     )
     assert session.query(OutboxEvent).one().attempts == 2
+
+
+def test_dead_letter_redrive_preserves_lifetime_attempts_and_starts_new_retry_cycle(session: Session):
+    event, _ = enqueue(
+        session,
+        webhook(event_id="evt-stuck-refund", event_type="payment.refunded", amount="4.00"),
+    )
+    start = datetime.now(UTC) + timedelta(seconds=2)
+
+    for attempt in range(MAX_ATTEMPTS):
+        assert process_next_event(
+            session,
+            debit_account_code="unused-debit",
+            credit_account_code="unused-credit",
+            now=start + timedelta(days=attempt),
+        )
+        session.commit()
+
+    outbox = session.query(OutboxEvent).one()
+    assert outbox.status == "dead_letter"
+    assert outbox.attempts == MAX_ATTEMPTS
+    assert outbox.consecutive_failures == MAX_ATTEMPTS
+
+    session.commit()
+    retried = retry_dead_letter_event(session, event.id)
+    outbox = session.query(OutboxEvent).one()
+
+    assert retried.status == "retrying"
+    assert retried.attempts == MAX_ATTEMPTS
+    assert outbox.status == "pending"
+    assert outbox.attempts == MAX_ATTEMPTS
+    assert outbox.consecutive_failures == 0
+    assert outbox.manual_retries == 1
+
+
+def test_redrive_endpoint_requires_operations_key_and_only_accepts_dead_letters(
+    session: Session, monkeypatch
+):
+    monkeypatch.setenv("RECONAI_OPERATIONS_SECRET", "test-operations-key")
+    event, _ = enqueue(session, webhook(event_type="payment.authorized"))
+    outbox = session.query(OutboxEvent).one()
+    event.status = "dead_letter"
+    event.attempts = 8
+    outbox.status = "dead_letter"
+    outbox.attempts = 8
+    outbox.consecutive_failures = 8
+    session.commit()
+
+    def override_session():
+        with Session(session.bind, expire_on_commit=False) as request_session:
+            yield request_session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        with TestClient(app) as client:
+            no_key = client.post(f"/v1/payment-events/{event.id}/retry")
+            wrong_key = client.post(
+                f"/v1/payment-events/{event.id}/retry",
+                headers={"X-ReconAI-Operations-Key": "wrong"},
+            )
+            accepted = client.post(
+                f"/v1/payment-events/{event.id}/retry",
+                headers={"X-ReconAI-Operations-Key": "test-operations-key"},
+            )
+            listed = client.get("/v1/payment-events")
+            duplicate = client.post(
+                f"/v1/payment-events/{event.id}/retry",
+                headers={"X-ReconAI-Operations-Key": "test-operations-key"},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert no_key.status_code == 401
+    assert wrong_key.status_code == 401
+    assert accepted.status_code == 202
+    assert accepted.json()["status"] == "retrying"
+    assert accepted.json()["attempts"] == 8
+    assert accepted.json()["manual_retries"] == 1
+    assert listed.status_code == 200
+    assert listed.json()[0]["manual_retries"] == 1
+    assert duplicate.status_code == 409

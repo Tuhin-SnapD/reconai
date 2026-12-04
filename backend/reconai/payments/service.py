@@ -36,6 +36,14 @@ class PaymentEventConflict(PaymentError):
     pass
 
 
+class PaymentEventNotFound(PaymentError):
+    pass
+
+
+class PaymentEventNotDeadLetter(PaymentError):
+    pass
+
+
 def fingerprint_event_payload(payload: PaymentWebhookEvent) -> str:
     canonical = json.dumps(payload.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
     return sha256(canonical.encode()).hexdigest()
@@ -327,6 +335,7 @@ def process_next_event(
             event.processed_at = now
             outbox.status = "processed"
             outbox.attempts += 1
+            outbox.consecutive_failures = 0
             outbox.last_error = None
             outbox.processed_at = now
         return True
@@ -345,19 +354,48 @@ def process_next_event(
                 select(PaymentEvent).where(PaymentEvent.id == outbox.payment_event_id)
             )
             attempts = outbox.attempts + 1
+            consecutive_failures = outbox.consecutive_failures + 1
             outbox.attempts = attempts
+            outbox.consecutive_failures = consecutive_failures
             message = str(exc)[:500]
             outbox.last_error = message
             if event is not None:
                 event.attempts = attempts
                 event.last_error = message
-            if attempts >= MAX_ATTEMPTS:
+            if consecutive_failures >= MAX_ATTEMPTS:
                 outbox.status = "dead_letter"
                 if event is not None:
                     event.status = "dead_letter"
             else:
-                delay = min(2 ** (attempts - 1), MAX_RETRY_SECONDS)
+                delay = min(2 ** (consecutive_failures - 1), MAX_RETRY_SECONDS)
                 outbox.available_at = now + timedelta(seconds=delay)
                 if event is not None:
                     event.status = "retrying"
         return True
+
+
+def retry_dead_letter_event(session: Session, event_id: UUID) -> PaymentEvent:
+    """Requeue one dead-letter event without losing its lifetime attempt history."""
+    with session.begin():
+        # Lock in the same order as the worker to avoid a worker/operator deadlock.
+        outbox = session.scalar(
+            select(OutboxEvent)
+            .where(OutboxEvent.payment_event_id == event_id)
+            .with_for_update()
+        )
+        event = session.scalar(
+            select(PaymentEvent).where(PaymentEvent.id == event_id).with_for_update()
+        )
+        if event is None:
+            raise PaymentEventNotFound(f"Unknown payment event: {event_id}")
+        if outbox is None or outbox.status != "dead_letter":
+            raise PaymentEventNotDeadLetter("Only dead-lettered payment events can be retried.")
+        now = datetime.now(UTC)
+        outbox.status = "pending"
+        outbox.available_at = now
+        outbox.consecutive_failures = 0
+        outbox.manual_retries += 1
+        outbox.processed_at = None
+        event.status = "retrying"
+        event.processed_at = None
+    return event

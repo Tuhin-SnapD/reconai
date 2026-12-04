@@ -156,6 +156,8 @@ Supported event types are `payment.authorized`, `payment.captured`, `payment.ref
 
 Create ledger accounts matching `RECONAI_CAPTURE_DEBIT_ACCOUNT_CODE` and `RECONAI_CAPTURE_CREDIT_ACCOUNT_CODE` before processing capture/refund events. Captures debit the configured account and credit the second account; refunds post the exact opposite entries. The worker locks outbox and payment rows, posts the ledger entry and marks the event processed in one database transaction, and retries failures with exponential backoff before moving the event to the dead-letter state. Authorization/failure/cancellation events update payment state without posting money. The worker uses PostgreSQL polling for this phase; Kafka transport is still planned.
 
+Dead-letter events can be requeued from the Payments view. The dashboard prompts for `RECONAI_OPERATIONS_SECRET` and keeps the key in memory for that browser session only. Redrive preserves lifetime attempts, increments a manual retry counter, and resets only the consecutive-failure counter. Configure a unique operations secret before using this on any shared environment; this is a simple shared-key guard, not full user authentication or role-based access control.
+
 To create demo accounts and send a signed authorization plus capture through the running local stack, run `.\scripts\send_demo_payment.ps1` from PowerShell. It uses `RECONAI_WEBHOOK_SECRET` from the environment or local `.env` file and then prints the payment reference. The resulting sample journal is immutable ledger data in the local development database.
 
 Run the test suite locally:
@@ -180,7 +182,7 @@ The PostgreSQL schema adds deferred database checks for balanced journals plus t
 
 ## Current limitations
 
-Phases 1 and 2 implement ledger accounts, balanced postings, idempotent source references, compensating reversals, rebuildable balance snapshots, PostgreSQL invariant triggers, signed normalized webhook intake, duplicate event detection, payment lifecycle state, atomic outbox processing, retry/backoff and dead-letter status, and dashboard views for ledger, accounts, and payments. The payment worker uses PostgreSQL polling; Kafka/Redis, reconciliation batches and CSV matching, AI investigation, authenticated role-based approvals, distributed tracing, and production Grafana dashboards are not yet implemented. Webhook receipt uses HMAC authentication, but operator APIs do not yet have authentication or role-based authorization. Do not expose the current API publicly until those controls and deployment hardening are added.
+Phases 1 and 2 implement ledger accounts, balanced postings, idempotent source references, compensating reversals, rebuildable balance snapshots, PostgreSQL invariant triggers, signed normalized webhook intake, duplicate event detection, payment lifecycle state, atomic outbox processing, retry/backoff, dead-letter redrive with a separate operations key, and dashboard views for ledger, accounts, and payments. The payment worker uses PostgreSQL polling; Kafka/Redis, reconciliation batches and CSV matching, AI investigation, full authenticated role-based approvals, distributed tracing, and production Grafana dashboards are not yet implemented. Webhook receipt uses HMAC authentication. Dead-letter redrive checks `RECONAI_OPERATIONS_SECRET`; other operator APIs do not yet have authentication or role-based authorization. Do not expose the current API publicly until those controls and deployment hardening are added.
 
 ## License
 

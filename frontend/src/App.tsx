@@ -88,6 +88,7 @@ type PaymentEvent = {
   amount: string;
   status: string;
   attempts: number;
+  manual_retries: number;
   last_error: string | null;
   received_at: string;
   processed_at: string | null;
@@ -166,6 +167,8 @@ function App() {
   const [search, setSearch] = useState("");
   const [activeTransaction, setActiveTransaction] = useState<Transaction | null>(null);
   const [modal, setModal] = useState<"journal" | "account" | null>(null);
+  const [operationsKey, setOperationsKey] = useState<string | null>(null);
+  const [retryEventId, setRetryEventId] = useState<string | null>(null);
 
   const refresh = useCallback(async (quiet = false) => {
     if (quiet) setRefreshing(true);
@@ -282,6 +285,23 @@ function App() {
     }
   };
 
+  const retryPaymentEvent = async (eventId: string, key: string) => {
+    try {
+      await api<PaymentEvent>(`/v1/payment-events/${eventId}/retry`, {
+        method: "POST",
+        headers: { "X-ReconAI-Operations-Key": key },
+      });
+      setOperationsKey(key);
+      setRetryEventId(null);
+      setNotice("Dead-letter event requeued. Its lifetime attempt history is preserved.");
+      await refresh(true);
+    } catch (reason) {
+      setOperationsKey(null);
+      setError(reason instanceof Error ? reason.message : "Payment event could not be retried.");
+      throw reason;
+    }
+  };
+
   const activeAccounts = accounts.filter((account) => account.is_active);
   const paymentsInCurrency = payments.filter((payment) => payment.currency === currency);
   const readyForJournal = activeAccounts.length >= 2;
@@ -389,7 +409,7 @@ function App() {
               {view === "overview" && <Overview accounts={activeAccounts} transactions={transactions} onOpenTransaction={setActiveTransaction} onNavigate={setView} onAddAccount={() => setModal("account")} />}
               {view === "ledger" && <LedgerView transactions={filteredTransactions} search={search} onSearch={setSearch} onOpenTransaction={setActiveTransaction} />}
               {view === "accounts" && <AccountsView accounts={activeAccounts} onAddAccount={() => setModal("account")} />}
-              {view === "payments" && <PaymentsView payments={payments} events={paymentEvents} />}
+              {view === "payments" && <PaymentsView payments={payments} events={paymentEvents} onRetry={(eventId) => operationsKey ? void retryPaymentEvent(eventId, operationsKey).catch(() => {}) : setRetryEventId(eventId)} />}
             </>
           )}
 
@@ -400,6 +420,7 @@ function App() {
       {modal === "journal" && <JournalModal accounts={activeAccounts} currency={currency} onClose={() => setModal(null)} onSubmit={handleJournal} />}
       {modal === "account" && <AccountModal currency={currency} onClose={() => setModal(null)} onSubmit={handleAccount} />}
       {activeTransaction && <TransactionDrawer transaction={activeTransaction} accounts={accounts} onClose={() => setActiveTransaction(null)} onReverse={() => void handleReverse(activeTransaction)} />}
+      {retryEventId && <OperationsKeyModal onClose={() => setRetryEventId(null)} onSubmit={(key) => retryPaymentEvent(retryEventId, key)} />}
     </div>
   );
 }
@@ -534,7 +555,7 @@ function AccountsView({ accounts, onAddAccount }: { accounts: Account[]; onAddAc
   );
 }
 
-function PaymentsView({ payments, events }: { payments: Payment[]; events: PaymentEvent[] }) {
+function PaymentsView({ payments, events, onRetry }: { payments: Payment[]; events: PaymentEvent[]; onRetry: (eventId: string) => void }) {
   return (
     <section className="payments-layout">
       <div className="panel ledger-panel">
@@ -566,11 +587,42 @@ function PaymentsView({ payments, events }: { payments: Payment[]; events: Payme
               <span className="event-meta">{event.provider} · {shortId(event.payment_id)} · {humanDate(event.received_at)}</span>
               {event.last_error && <span className="event-error" title={event.last_error}>{event.last_error}</span>}
             </div>
-            <div className="event-amount">{formatMoney(event.amount, payments.find((payment) => payment.id === event.payment_id)?.currency || currencyFallback(payments))}<small>{event.attempts} attempts</small></div>
+            <div className="event-amount">{formatMoney(event.amount, payments.find((payment) => payment.id === event.payment_id)?.currency || currencyFallback(payments))}<small>{event.attempts} attempts · {event.manual_retries} manual retries</small>
+              {event.status === "dead_letter" && <button className="event-retry-button" onClick={() => onRetry(event.id)}><RefreshCw size={11} /> Retry</button>}
+            </div>
           </article>
         ))}</div> : <EmptyTable title="Webhook inbox is clear" detail="Provider events will appear once signed deliveries arrive." />}
       </div>
     </section>
+  );
+}
+
+function OperationsKeyModal({ onClose, onSubmit }: { onClose: () => void; onSubmit: (key: string) => Promise<void> }) {
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setBusy(true);
+    setLocalError(null);
+    try {
+      await onSubmit(key);
+      onClose();
+    } catch (reason) {
+      setLocalError(reason instanceof Error ? reason.message : "Retry failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <ModalFrame title="Retry dead-letter event" eyebrow="OPERATIONS AUTHORIZATION" onClose={onClose}>
+      <form className="modal-form" onSubmit={submit}>
+        <p className="form-intro-copy">Enter the operations key to requeue this payment event. The worker will retry it using the existing idempotency protections.</p>
+        <label className="form-field">Operations key<input type="password" autoComplete="current-password" value={key} onChange={(event) => setKey(event.target.value)} required /></label>
+        {localError && <div className="alert alert-error"><span>{localError}</span></div>}
+        <div className="modal-actions"><button type="button" className="button button-secondary" onClick={onClose}>Cancel</button><button type="submit" className="button button-primary" disabled={busy || !key}>{busy ? "Requeuing…" : "Authorize retry"}</button></div>
+      </form>
+    </ModalFrame>
   );
 }
 
