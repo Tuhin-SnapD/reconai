@@ -186,4 +186,4 @@ Phases 1 and 2 implement ledger accounts, balanced postings, idempotent source r
 
 ## License
 
-No license has been selected yet. All rights are reserved unless and until a license is added.
+MIT, see LICENSE
