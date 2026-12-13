@@ -1,14 +1,10 @@
+import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from decimal import Decimal
-import os
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine, select, text, update
-from sqlalchemy.exc import DBAPIError, IntegrityError
-from sqlalchemy.orm import Session
-
 from reconai.ledger.models import (
     AccountBalanceSnapshot,
     AccountType,
@@ -24,6 +20,9 @@ from reconai.ledger.service import (
     get_account_balance,
     post_transaction,
 )
+from sqlalchemy import create_engine, select, text, update
+from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.orm import Session
 
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(
@@ -76,24 +75,22 @@ def test_postgresql_rejects_mutation_of_posted_transactions(engine):
             payment_request((debit.id, credit.id), source_reference=uuid4().hex),
         )
 
-    with pytest.raises(DBAPIError):
-        with engine.begin() as connection:
-            connection.execute(
-                update(LedgerTransaction)
-                .where(LedgerTransaction.id == transaction.id)
-                .values(description="tampered")
-            )
+    with pytest.raises(DBAPIError), engine.begin() as connection:
+        connection.execute(
+            update(LedgerTransaction)
+            .where(LedgerTransaction.id == transaction.id)
+            .values(description="tampered")
+        )
 
     with Session(engine) as session:
         persisted = session.get(LedgerTransaction, transaction.id)
         assert persisted.description == "PostgreSQL integration payment"
-        with pytest.raises(DBAPIError):
-            with engine.begin() as connection:
-                connection.execute(
-                    update(LedgerEntry)
-                    .where(LedgerEntry.transaction_id == transaction.id)
-                    .values(memo="tampered")
-                )
+        with pytest.raises(DBAPIError), engine.begin() as connection:
+            connection.execute(
+                update(LedgerEntry)
+                .where(LedgerEntry.transaction_id == transaction.id)
+                .values(memo="tampered")
+            )
 
 
 def test_postgresql_rejects_unbalanced_journal_at_commit(engine):
@@ -101,32 +98,31 @@ def test_postgresql_rejects_unbalanced_journal_at_commit(engine):
         account = new_account(session, "unbalanced")
 
     transaction_id = uuid4()
-    with pytest.raises(IntegrityError, match="not balanced"):
-        with engine.begin() as connection:
-            connection.execute(
-                LedgerTransaction.__table__.insert().values(
-                    id=transaction_id,
-                    currency="USD",
-                    status=TransactionStatus.DRAFT,
-                    description="intentionally unbalanced test journal",
-                )
+    with pytest.raises(IntegrityError, match="not balanced"), engine.begin() as connection:
+        connection.execute(
+            LedgerTransaction.__table__.insert().values(
+                id=transaction_id,
+                currency="USD",
+                status=TransactionStatus.DRAFT,
+                description="intentionally unbalanced test journal",
             )
-            connection.execute(
-                LedgerEntry.__table__.insert().values(
-                    id=uuid4(),
-                    transaction_id=transaction_id,
-                    account_id=account.id,
-                    currency="USD",
-                    line_number=1,
-                    side=EntrySide.DEBIT,
-                    amount=Decimal("1.00"),
-                )
+        )
+        connection.execute(
+            LedgerEntry.__table__.insert().values(
+                id=uuid4(),
+                transaction_id=transaction_id,
+                account_id=account.id,
+                currency="USD",
+                line_number=1,
+                side=EntrySide.DEBIT,
+                amount=Decimal("1.00"),
             )
-            connection.execute(
-                update(LedgerTransaction.__table__)
-                .where(LedgerTransaction.id == transaction_id)
-                .values(status="posted", posted_at=datetime.now(UTC))
-            )
+        )
+        connection.execute(
+            update(LedgerTransaction.__table__)
+            .where(LedgerTransaction.id == transaction_id)
+            .values(status="posted", posted_at=datetime.now(UTC))
+        )
 
 
 def test_concurrent_duplicate_posting_is_once_only(engine):

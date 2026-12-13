@@ -1,14 +1,13 @@
 from collections.abc import Iterator
 
 import pytest
+from reconai.db import Base
+from reconai.ledger.models import AccountType, EntrySide
+from reconai.ledger.service import create_account
+from reconai.payments import models as payment_models  # noqa: F401 - register payment metadata
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
-
-from reconai.db import Base
-from reconai.ledger.models import AccountType, EntrySide
-from reconai.payments import models as payment_models  # noqa: F401 - register payment metadata
-from reconai.ledger.service import create_account
 
 
 @pytest.fixture

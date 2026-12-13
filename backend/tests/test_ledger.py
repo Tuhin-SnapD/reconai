@@ -1,10 +1,8 @@
 from decimal import Decimal
 
 import pytest
-from hypothesis import given, strategies as st
-from hypothesis import HealthCheck, settings
-from sqlalchemy.orm import Session
-
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 from reconai.ledger.models import (
     AccountBalanceSnapshot,
     EntrySide,
@@ -22,6 +20,7 @@ from reconai.ledger.service import (
     rebuild_balance_snapshot,
     reverse_transaction,
 )
+from sqlalchemy.orm import Session
 
 
 def request(cash_id, clearing_id, amount="10.00", **kwargs):
@@ -53,7 +52,7 @@ def test_balance_snapshot_can_be_rebuilt_from_the_ledger(session: Session, accou
     cash, clearing = accounts
     post_transaction(session, request(cash.id, clearing.id))
     snapshot = session.get(AccountBalanceSnapshot, cash.id)
-    snapshot.total_debits = Decimal("999")
+    snapshot.total_debits = Decimal(999)
     session.commit()
 
     rebuilt = rebuild_balance_snapshot(session, cash.id)
@@ -87,7 +86,7 @@ def test_same_source_with_different_payload_is_rejected(session: Session, accoun
     "lines",
     [
         (),
-        (PostingLine("00000000-0000-0000-0000-000000000001", EntrySide.DEBIT, Decimal("1")),),
+        (PostingLine("00000000-0000-0000-0000-000000000001", EntrySide.DEBIT, Decimal(1)),),
     ],
 )
 def test_rejects_journals_with_fewer_than_two_entries(lines):
@@ -127,8 +126,8 @@ def test_currency_mismatch_is_rejected(session: Session, accounts):
                 currency="EUR",
                 description="Wrong currency",
                 lines=(
-                    PostingLine(cash.id, EntrySide.DEBIT, Decimal("1")),
-                    PostingLine(clearing.id, EntrySide.CREDIT, Decimal("1")),
+                    PostingLine(cash.id, EntrySide.DEBIT, Decimal(1)),
+                    PostingLine(clearing.id, EntrySide.CREDIT, Decimal(1)),
                 ),
             ),
         )

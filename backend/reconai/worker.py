@@ -5,7 +5,6 @@ import time
 from reconai.db import SessionLocal
 from reconai.payments.service import process_next_event
 
-
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
     format="%(asctime)s %(levelname)s %(name)s %(message)s",

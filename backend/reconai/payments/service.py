@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
-import json
 from uuid import UUID
 
 from sqlalchemy import select
@@ -11,7 +11,6 @@ from sqlalchemy.orm import Session
 
 from reconai.ledger.models import Account, EntrySide, LedgerTransaction
 from reconai.ledger.service import (
-    IdempotencyConflict,
     InvalidPosting,
     PostingLine,
     PostingRequest,

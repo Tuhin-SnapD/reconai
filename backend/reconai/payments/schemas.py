@@ -27,7 +27,7 @@ class PaymentWebhookEvent(BaseModel):
     @classmethod
     def parse_decimal_string(cls, value):
         if not isinstance(value, str):
-            raise ValueError("monetary values must be decimal strings")
+            raise TypeError("monetary values must be decimal strings")
         try:
             result = Decimal(value)
         except InvalidOperation as exc:
