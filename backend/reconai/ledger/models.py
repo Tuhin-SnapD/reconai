@@ -194,10 +194,10 @@ class AccountBalanceSnapshot(Base):
         Uuid(as_uuid=True), ForeignKey("accounts.id", ondelete="RESTRICT"), primary_key=True
     )
     total_debits: Mapped[Decimal] = mapped_column(
-        Numeric(28, 8, asdecimal=True), default=Decimal("0"), nullable=False
+        Numeric(28, 8, asdecimal=True), default=Decimal(0), nullable=False
     )
     total_credits: Mapped[Decimal] = mapped_column(
-        Numeric(28, 8, asdecimal=True), default=Decimal("0"), nullable=False
+        Numeric(28, 8, asdecimal=True), default=Decimal(0), nullable=False
     )
     entry_count: Mapped[int] = mapped_column(default=0, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(

@@ -1,14 +1,13 @@
+import json
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
-import json
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy.orm import Session
-
 from reconai.db import get_session
 from reconai.ledger.models import LedgerTransaction
 from reconai.ledger.service import get_account_balance
+from reconai.main import app
 from reconai.payments.models import OutboxEvent, Payment, PaymentEvent
 from reconai.payments.schemas import PaymentWebhookEvent
 from reconai.payments.security import sha256_hmac, verify_webhook_signature
@@ -19,7 +18,7 @@ from reconai.payments.service import (
     process_next_event,
     retry_dead_letter_event,
 )
-from reconai.main import app
+from sqlalchemy.orm import Session
 
 
 def webhook(

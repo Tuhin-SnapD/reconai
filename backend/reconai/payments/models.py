@@ -3,11 +3,11 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    JSON,
     CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
-    JSON,
     Numeric,
     String,
     UniqueConstraint,
@@ -39,10 +39,10 @@ class Payment(Base):
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False)
     captured_amount: Mapped[Decimal] = mapped_column(
-        Numeric(28, 8, asdecimal=True), default=Decimal("0"), nullable=False
+        Numeric(28, 8, asdecimal=True), default=Decimal(0), nullable=False
     )
     refunded_amount: Mapped[Decimal] = mapped_column(
-        Numeric(28, 8, asdecimal=True), default=Decimal("0"), nullable=False
+        Numeric(28, 8, asdecimal=True), default=Decimal(0), nullable=False
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

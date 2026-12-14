@@ -1,16 +1,16 @@
-from decimal import Decimal, InvalidOperation
 import os
-from pathlib import Path
 import re
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
-from fastapi.responses import FileResponse, HTMLResponse
-from fastapi.staticfiles import StaticFiles
 
 from reconai.db import get_session
 from reconai.ledger.models import (
@@ -27,11 +27,11 @@ from reconai.ledger.service import (
     InvalidPosting,
     PostingLine,
     PostingRequest,
+    TransactionNotFound,
     create_account,
     get_account_balance,
     post_transaction,
     reverse_transaction,
-    TransactionNotFound,
 )
 from reconai.payments.models import OutboxEvent, Payment, PaymentEvent
 from reconai.payments.schemas import PaymentEventResponse, PaymentResponse, PaymentWebhookEvent
@@ -90,7 +90,7 @@ class PostingLineInput(BaseModel):
     @classmethod
     def amount_must_be_decimal_string(cls, value):
         if not isinstance(value, str):
-            raise ValueError("amount must be sent as a decimal string")
+            raise TypeError("amount must be sent as a decimal string")
         try:
             return Decimal(value)
         except InvalidOperation as exc:
