@@ -1,0 +1,31 @@
+name: Feature request
+description: Propose a capability, with the invariant it must preserve
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve
+      description: The reconciliation or operations question you cannot answer today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you propose
+      description: Behaviour, inputs, and the ledger invariants it must not break.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Reconciliation and matching
+        - Payment providers and adapters
+        - Ledger and accounting model
+        - Transport (Kafka, outbox)
+        - Approvals and authorization
+        - AI investigation
+        - Observability
+        - Dashboard

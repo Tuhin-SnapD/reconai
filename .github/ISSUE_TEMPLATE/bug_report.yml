@@ -1,0 +1,41 @@
+name: Bug report
+description: A ledger, webhook or worker correctness problem
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What did the ledger, webhook or worker do, and what should it have done?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The request or event (redacted), the flags, and the journal or payment state you observed.
+      placeholder: |
+        POST /v1/webhooks/test with X-ReconAI-Signature: sha256=...
+        body: {"event_id":"evt-1","event_type":"payment.captured", ...}
+        observed: payment state captured, no journal posted
+        expected: capture journal posted to 1300/2100
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Ledger posting and invariants
+        - Webhook intake and signatures
+        - Payment lifecycle
+        - Outbox worker, retries, dead letters
+        - Dashboard
+        - Migrations
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Commit
+      placeholder: main @ a1b2c3d
