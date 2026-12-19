@@ -16,6 +16,7 @@ from reconai.ledger.service import (
     PostingRequest,
     post_transaction,
 )
+from reconai.metrics import outbox_metrics
 from reconai.payments.models import OutboxEvent, Payment, PaymentEvent
 from reconai.payments.schemas import PaymentWebhookEvent
 
@@ -350,6 +351,7 @@ def process_next_event(
             outbox.consecutive_failures = 0
             outbox.last_error = None
             outbox.processed_at = now
+        outbox_metrics.inc_processed()
         return True
     except Exception as exc:
         session.rollback()
@@ -378,11 +380,17 @@ def process_next_event(
                 outbox.status = "dead_letter"
                 if event is not None:
                     event.status = "dead_letter"
+                dead_lettered = True
             else:
                 delay = min(2 ** (consecutive_failures - 1), MAX_RETRY_SECONDS)
                 outbox.available_at = now + timedelta(seconds=delay)
                 if event is not None:
                     event.status = "retrying"
+                dead_lettered = False
+        if dead_lettered:
+            outbox_metrics.inc_dead_lettered()
+        else:
+            outbox_metrics.inc_retried()
         return True
 
 
@@ -408,4 +416,5 @@ def retry_dead_letter_event(session: Session, event_id: UUID) -> PaymentEvent:
         outbox.processed_at = None
         event.status = "retrying"
         event.processed_at = None
+    outbox_metrics.inc_redriven()
     return event
