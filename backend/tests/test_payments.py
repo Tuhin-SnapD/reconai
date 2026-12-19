@@ -246,7 +246,9 @@ def test_out_of_order_refund_is_retried_without_financial_posting(session: Sessi
     assert session.query(OutboxEvent).one().attempts == 2
 
 
-def test_dead_letter_redrive_preserves_lifetime_attempts_and_starts_new_retry_cycle(session: Session):
+def test_dead_letter_redrive_preserves_lifetime_attempts_and_starts_new_retry_cycle(
+    session: Session,
+):
     event, _ = enqueue(
         session,
         webhook(event_id="evt-stuck-refund", event_type="payment.refunded", amount="4.00"),

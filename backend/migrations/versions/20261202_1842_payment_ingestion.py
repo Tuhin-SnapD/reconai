@@ -4,6 +4,7 @@ Revision ID: 20261202_1842
 Revises: 0408585027f9
 Create Date: 2026-12-02 18:42:00.000000
 """
+
 import sqlalchemy as sa
 from alembic import op
 
@@ -22,18 +23,30 @@ def upgrade() -> None:
         sa.Column("amount", sa.Numeric(precision=28, scale=8), nullable=False),
         sa.Column("currency", sa.String(length=3), nullable=False),
         sa.Column("status", sa.String(length=24), server_default="pending", nullable=False),
-        sa.Column("captured_amount", sa.Numeric(precision=28, scale=8), server_default="0", nullable=False),
-        sa.Column("refunded_amount", sa.Numeric(precision=28, scale=8), server_default="0", nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.Column(
+            "captured_amount", sa.Numeric(precision=28, scale=8), server_default="0", nullable=False
+        ),
+        sa.Column(
+            "refunded_amount", sa.Numeric(precision=28, scale=8), server_default="0", nullable=False
+        ),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+        ),
+        sa.Column(
+            "updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+        ),
         sa.CheckConstraint("length(currency) = 3", name="ck_payments_currency_length"),
         sa.CheckConstraint("currency = upper(currency)", name="ck_payments_currency_upper"),
         sa.CheckConstraint("amount > 0", name="ck_payments_amount_positive"),
         sa.CheckConstraint("captured_amount >= 0", name="ck_payments_captured_nonnegative"),
         sa.CheckConstraint("refunded_amount >= 0", name="ck_payments_refunded_nonnegative"),
-        sa.CheckConstraint("refunded_amount <= captured_amount", name="ck_payments_refund_not_over_capture"),
+        sa.CheckConstraint(
+            "refunded_amount <= captured_amount", name="ck_payments_refund_not_over_capture"
+        ),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("provider", "provider_payment_id", name="uq_payment_provider_reference"),
+        sa.UniqueConstraint(
+            "provider", "provider_payment_id", name="uq_payment_provider_reference"
+        ),
     )
     op.create_index("ix_payments_status_created", "payments", ["status", "created_at"])
     op.create_table(
@@ -50,14 +63,18 @@ def upgrade() -> None:
         sa.Column("status", sa.String(length=24), server_default="received", nullable=False),
         sa.Column("attempts", sa.Integer(), server_default="0", nullable=False),
         sa.Column("last_error", sa.String(length=500), nullable=True),
-        sa.Column("received_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.Column(
+            "received_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+        ),
         sa.Column("processed_at", sa.DateTime(timezone=True), nullable=True),
         sa.CheckConstraint("amount > 0", name="ck_payment_events_amount_positive"),
         sa.ForeignKeyConstraint(["payment_id"], ["payments.id"], ondelete="RESTRICT"),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("provider", "event_id", name="uq_payment_event_provider_id"),
     )
-    op.create_index("ix_payment_events_payment_received", "payment_events", ["payment_id", "received_at"])
+    op.create_index(
+        "ix_payment_events_payment_received", "payment_events", ["payment_id", "received_at"]
+    )
     op.create_table(
         "outbox_events",
         sa.Column("id", sa.Uuid(), nullable=False),
@@ -66,9 +83,13 @@ def upgrade() -> None:
         sa.Column("payload", sa.JSON(), nullable=False),
         sa.Column("status", sa.String(length=24), server_default="pending", nullable=False),
         sa.Column("attempts", sa.Integer(), server_default="0", nullable=False),
-        sa.Column("available_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.Column(
+            "available_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+        ),
         sa.Column("last_error", sa.String(length=500), nullable=True),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+        ),
         sa.Column("processed_at", sa.DateTime(timezone=True), nullable=True),
         sa.ForeignKeyConstraint(["payment_event_id"], ["payment_events.id"], ondelete="RESTRICT"),
         sa.PrimaryKeyConstraint("id"),

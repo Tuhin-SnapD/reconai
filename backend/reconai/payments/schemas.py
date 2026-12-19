@@ -35,11 +35,7 @@ class PaymentWebhookEvent(BaseModel):
         if not result.is_finite():
             raise ValueError("monetary value must fit NUMERIC(28, 8) and be positive")
         integer_digits = max(0, len(result.as_tuple().digits) + result.as_tuple().exponent)
-        if (
-            result <= 0
-            or max(0, -result.as_tuple().exponent) > 8
-            or integer_digits > 20
-        ):
+        if result <= 0 or max(0, -result.as_tuple().exponent) > 8 or integer_digits > 20:
             raise ValueError("monetary value must fit NUMERIC(28, 8) and be positive")
         return result
 

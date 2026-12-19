@@ -80,9 +80,14 @@ def test_payment_outbox_posts_ledger_and_marks_event_in_same_transaction(engine)
         assert persisted_event.status == "processed"
         assert outbox.status == "processed"
         assert payment.captured_amount == Decimal("7.25")
-        assert session.scalar(
-            select(LedgerTransaction.id).where(LedgerTransaction.source_type == "payment_capture")
-        ) is not None
+        assert (
+            session.scalar(
+                select(LedgerTransaction.id).where(
+                    LedgerTransaction.source_type == "payment_capture"
+                )
+            )
+            is not None
+        )
 
 
 def test_concurrent_payment_workers_cannot_double_process_one_outbox_event(engine):
@@ -95,9 +100,12 @@ def test_concurrent_payment_workers_cannot_double_process_one_outbox_event(engin
         provider_event_id = event.event_id
         payment_id = event.payment_id
         debit_code, credit_code = debit.code, credit.code
-    source_reference = "integration-provider:" + sha256(
-        f"integration-provider:{provider_payment_reference}:{provider_event_id}".encode()
-    ).hexdigest()
+    source_reference = (
+        "integration-provider:"
+        + sha256(
+            f"integration-provider:{provider_payment_reference}:{provider_event_id}".encode()
+        ).hexdigest()
+    )
 
     def process_once(_):
         with Session(engine) as session:
@@ -115,10 +123,13 @@ def test_concurrent_payment_workers_cannot_double_process_one_outbox_event(engin
         event = session.get(PaymentEvent, event_id)
         assert payment.captured_amount == Decimal("7.25")
         assert event.status == "processed"
-        assert session.scalar(
-            select(LedgerTransaction.id).where(
-                LedgerTransaction.source_type == "payment_capture",
-                LedgerTransaction.source_reference == source_reference,
+        assert (
+            session.scalar(
+                select(LedgerTransaction.id).where(
+                    LedgerTransaction.source_type == "payment_capture",
+                    LedgerTransaction.source_reference == source_reference,
+                )
             )
-        ) is not None
+            is not None
+        )
         assert sum(results) == 1

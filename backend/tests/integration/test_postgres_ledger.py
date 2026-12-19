@@ -144,11 +144,14 @@ def test_concurrent_duplicate_posting_is_once_only(engine):
         assert get_account_balance(session, debit.id) == Decimal("10.00000000")
         snapshot = session.get(AccountBalanceSnapshot, debit.id)
         assert snapshot.entry_count == 1
-        assert session.scalar(
-            select(text("count(*)")).select_from(LedgerTransaction.__table__).where(
-                LedgerTransaction.source_reference == request.source_reference
+        assert (
+            session.scalar(
+                select(text("count(*)"))
+                .select_from(LedgerTransaction.__table__)
+                .where(LedgerTransaction.source_reference == request.source_reference)
             )
-        ) == 1
+            == 1
+        )
 
 
 def test_concurrent_postings_serialize_account_balance_updates(engine):

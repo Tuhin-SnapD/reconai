@@ -186,7 +186,7 @@ def dashboard():
     return HTMLResponse(
         '<!doctype html><html><body style="font:16px system-ui;background:#0c1016;color:#e7edf5;'
         'padding:40px"><h1>ReconAI Ledger Operations</h1><p>The frontend bundle is not built yet.</p>'
-        '<p>Build the React client with <code>npm run build</code> in the frontend folder.</p>'
+        "<p>Build the React client with <code>npm run build</code> in the frontend folder.</p>"
         '<a style="color:#73d6bd" href="/docs">Open the API reference</a></body></html>'
     )
 
@@ -387,7 +387,10 @@ def list_payments(
     session: Session = Depends(get_session),
 ) -> list[PaymentResponse]:
     payments = session.scalars(
-        select(Payment).order_by(Payment.created_at.desc(), Payment.id.desc()).limit(limit).offset(offset)
+        select(Payment)
+        .order_by(Payment.created_at.desc(), Payment.id.desc())
+        .limit(limit)
+        .offset(offset)
     ).all()
     return [
         PaymentResponse(
@@ -458,9 +461,12 @@ def redrive_payment_event(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except PaymentEventNotDeadLetter as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    manual_retries = session.scalar(
-        select(OutboxEvent.manual_retries).where(OutboxEvent.payment_event_id == event.id)
-    ) or 0
+    manual_retries = (
+        session.scalar(
+            select(OutboxEvent.manual_retries).where(OutboxEvent.payment_event_id == event.id)
+        )
+        or 0
+    )
     return PaymentEventResponse(
         id=str(event.id),
         event_id=event.event_id,
@@ -494,7 +500,4 @@ def list_ledger_transactions(
     )
     if currency:
         statement = statement.where(LedgerTransaction.currency == currency.upper())
-    return [
-        _transaction_response(transaction)
-        for transaction in session.scalars(statement).all()
-    ]
+    return [_transaction_response(transaction) for transaction in session.scalars(statement).all()]

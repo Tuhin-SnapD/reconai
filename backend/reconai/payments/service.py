@@ -68,7 +68,9 @@ def ingest_event(
             )
             if existing is not None:
                 if existing.payload_sha256 != payload_sha256:
-                    raise PaymentEventConflict("Event ID was already received with a different payload.")
+                    raise PaymentEventConflict(
+                        "Event ID was already received with a different payload."
+                    )
                 return existing, True
 
             payment = session.scalar(
@@ -90,7 +92,9 @@ def ingest_event(
                 session.add(payment)
                 session.flush()
             elif payment.amount != payload.payment_amount or payment.currency != payload.currency:
-                raise PaymentEventConflict("Payment currency or original amount changed between events.")
+                raise PaymentEventConflict(
+                    "Payment currency or original amount changed between events."
+                )
 
             event = PaymentEvent(
                 payment_id=payment.id,
@@ -153,7 +157,9 @@ def _retry_ingest(
             if payment is None:
                 raise PaymentError("Payment row was not created after a concurrent webhook insert.")
             if payment.amount != payload.payment_amount or payment.currency != payload.currency:
-                raise PaymentEventConflict("Payment currency or original amount changed between events.")
+                raise PaymentEventConflict(
+                    "Payment currency or original amount changed between events."
+                )
             event = PaymentEvent(
                 payment_id=payment.id,
                 provider=provider,
@@ -201,7 +207,9 @@ def _posting_reference(provider: str, payment_id: str, operation_id: str) -> str
 def _refresh_status(payment: Payment, event_type: str) -> None:
     if payment.refunded_amount > 0:
         payment.status = (
-            "refunded" if payment.refunded_amount == payment.captured_amount else "partially_refunded"
+            "refunded"
+            if payment.refunded_amount == payment.captured_amount
+            else "partially_refunded"
         )
     elif payment.captured_amount > 0:
         payment.status = "captured"
@@ -245,13 +253,18 @@ def _post_money_event(
         label = "refund"
     operation_id = str(event.payload.get("operation_id") or event.event_id)
     source_type = f"payment_{label}"
-    source_reference = _posting_reference(payment.provider, payment.provider_payment_id, operation_id)
-    existed = session.scalar(
-        select(LedgerTransaction.id).where(
-            LedgerTransaction.source_type == source_type,
-            LedgerTransaction.source_reference == source_reference,
+    source_reference = _posting_reference(
+        payment.provider, payment.provider_payment_id, operation_id
+    )
+    existed = (
+        session.scalar(
+            select(LedgerTransaction.id).where(
+                LedgerTransaction.source_type == source_type,
+                LedgerTransaction.source_reference == source_reference,
+            )
         )
-    ) is not None
+        is not None
+    )
     post_transaction(
         session,
         PostingRequest(
@@ -378,9 +391,7 @@ def retry_dead_letter_event(session: Session, event_id: UUID) -> PaymentEvent:
     with session.begin():
         # Lock in the same order as the worker to avoid a worker/operator deadlock.
         outbox = session.scalar(
-            select(OutboxEvent)
-            .where(OutboxEvent.payment_event_id == event_id)
-            .with_for_update()
+            select(OutboxEvent).where(OutboxEvent.payment_event_id == event_id).with_for_update()
         )
         event = session.scalar(
             select(PaymentEvent).where(PaymentEvent.id == event_id).with_for_update()

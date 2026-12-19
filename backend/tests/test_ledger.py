@@ -183,7 +183,9 @@ def test_reversal_is_idempotent_and_an_original_can_only_be_reversed_once(
         )
 
 
-@pytest.mark.parametrize("amount", [0.1, Decimal("NaN"), Decimal("Infinity"), Decimal("1.000000001")])
+@pytest.mark.parametrize(
+    "amount", [0.1, Decimal("NaN"), Decimal("Infinity"), Decimal("1.000000001")]
+)
 def test_rejects_non_decimal_or_out_of_range_amounts(amount):
     from reconai.ledger.service import _validated_amount
 

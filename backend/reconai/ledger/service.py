@@ -91,7 +91,9 @@ def _prepare_request(request: PostingRequest) -> tuple[str, tuple[PostingLine, .
     if len(request.lines) < 2:
         raise InvalidPosting("A posted transaction requires at least two entries.")
     if len(request.lines) > MAX_TRANSACTION_LINES:
-        raise InvalidPosting(f"A transaction cannot contain more than {MAX_TRANSACTION_LINES} entries.")
+        raise InvalidPosting(
+            f"A transaction cannot contain more than {MAX_TRANSACTION_LINES} entries."
+        )
     if (request.source_type is None) != (request.source_reference is None):
         raise InvalidPosting("source_type and source_reference must be provided together.")
     if request.source_type is not None and (
@@ -166,10 +168,15 @@ def create_account(
             account_type = AccountType(account_type)
         except ValueError as exc:
             raise InvalidPosting("Account type is invalid.") from exc
-        normal_balance = EntrySide.DEBIT if account_type in {
-            AccountType.ASSET,
-            AccountType.EXPENSE,
-        } else EntrySide.CREDIT
+        normal_balance = (
+            EntrySide.DEBIT
+            if account_type
+            in {
+                AccountType.ASSET,
+                AccountType.EXPENSE,
+            }
+            else EntrySide.CREDIT
+        )
     else:
         try:
             account_type = AccountType(account_type)
@@ -215,7 +222,9 @@ def _existing_posting(
         or existing.source_type != request.source_type
         or existing.source_reference != request.source_reference
     ):
-        raise IdempotencyConflict("Source reference already exists with a different posting payload.")
+        raise IdempotencyConflict(
+            "Source reference already exists with a different posting payload."
+        )
     return existing
 
 
@@ -239,7 +248,9 @@ def post_transaction(session: Session, request: PostingRequest) -> LedgerTransac
             accounts_by_id = {account.id: account for account in accounts}
             missing = set(account_ids) - set(accounts_by_id)
             if missing:
-                raise AccountNotFound(f"Unknown account(s): {', '.join(map(str, sorted(missing, key=str)))}")
+                raise AccountNotFound(
+                    f"Unknown account(s): {', '.join(map(str, sorted(missing, key=str)))}"
+                )
             if any(not account.is_active for account in accounts):
                 raise InvalidPosting("Cannot post to an inactive account.")
             if any(account.currency != currency for account in accounts):
@@ -333,9 +344,7 @@ def get_account_balance(session: Session, account_id: UUID) -> Decimal:
 def rebuild_balance_snapshot(session: Session, account_id: UUID) -> AccountBalanceSnapshot:
     """Recompute one balance projection from immutable posted ledger entries."""
     with session.begin():
-        account = session.scalar(
-            select(Account).where(Account.id == account_id).with_for_update()
-        )
+        account = session.scalar(select(Account).where(Account.id == account_id).with_for_update())
         if account is None:
             raise AccountNotFound(f"Unknown account: {account_id}")
 

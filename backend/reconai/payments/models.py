@@ -28,7 +28,9 @@ class Payment(Base):
         CheckConstraint("amount > 0", name="ck_payments_amount_positive"),
         CheckConstraint("captured_amount >= 0", name="ck_payments_captured_nonnegative"),
         CheckConstraint("refunded_amount >= 0", name="ck_payments_refunded_nonnegative"),
-        CheckConstraint("refunded_amount <= captured_amount", name="ck_payments_refund_not_over_capture"),
+        CheckConstraint(
+            "refunded_amount <= captured_amount", name="ck_payments_refund_not_over_capture"
+        ),
         Index("ix_payments_status_created", "status", "created_at"),
     )
 
@@ -85,7 +87,9 @@ class OutboxEvent(Base):
     __table_args__ = (
         UniqueConstraint("payment_event_id", name="uq_outbox_payment_event"),
         CheckConstraint("attempts >= 0", name="ck_outbox_attempts_nonnegative"),
-        CheckConstraint("consecutive_failures >= 0", name="ck_outbox_consecutive_failures_nonnegative"),
+        CheckConstraint(
+            "consecutive_failures >= 0", name="ck_outbox_consecutive_failures_nonnegative"
+        ),
         CheckConstraint("manual_retries >= 0", name="ck_outbox_manual_retries_nonnegative"),
         Index("ix_outbox_ready", "status", "available_at", "created_at"),
     )

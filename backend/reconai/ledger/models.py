@@ -84,9 +84,7 @@ class LedgerTransaction(Base):
     __tablename__ = "ledger_transactions"
     __table_args__ = (
         UniqueConstraint("id", "currency", name="uq_ledger_transactions_id_currency"),
-        UniqueConstraint(
-            "source_type", "source_reference", name="uq_ledger_source_reference"
-        ),
+        UniqueConstraint("source_type", "source_reference", name="uq_ledger_source_reference"),
         UniqueConstraint("reversal_of_id", name="uq_ledger_reversal_of"),
         CheckConstraint("length(currency) = 3", name="ck_ledger_currency_length"),
         CheckConstraint("currency = upper(currency)", name="ck_ledger_currency_upper"),
@@ -153,9 +151,7 @@ class LedgerEntry(Base):
         ),
         CheckConstraint("amount > 0", name="ck_ledger_entries_positive_amount"),
         CheckConstraint("line_number > 0", name="ck_ledger_entries_line_number"),
-        UniqueConstraint(
-            "transaction_id", "line_number", name="uq_ledger_entry_transaction_line"
-        ),
+        UniqueConstraint("transaction_id", "line_number", name="uq_ledger_entry_transaction_line"),
         Index("ix_ledger_entries_account_created", "account_id", "created_at"),
     )
 
@@ -201,7 +197,10 @@ class AccountBalanceSnapshot(Base):
     )
     entry_count: Mapped[int] = mapped_column(default=0, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=lambda: datetime.now(UTC), nullable=False
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=lambda: datetime.now(UTC),
+        nullable=False,
     )
 
     account: Mapped[Account] = relationship(back_populates="balance_snapshot")
