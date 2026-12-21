@@ -5,7 +5,7 @@ from pathlib import Path
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import select
@@ -32,6 +32,11 @@ from reconai.ledger.service import (
     get_account_balance,
     post_transaction,
     reverse_transaction,
+)
+from reconai.metrics import (
+    PROMETHEUS_CONTENT_TYPE,
+    collect_outbox_metrics,
+    render_prometheus,
 )
 from reconai.payments.models import OutboxEvent, Payment, PaymentEvent
 from reconai.payments.schemas import PaymentEventResponse, PaymentResponse, PaymentWebhookEvent
@@ -194,6 +199,12 @@ def dashboard():
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/metrics", include_in_schema=False)
+def metrics(session: Session = Depends(get_session)) -> PlainTextResponse:
+    body = render_prometheus(collect_outbox_metrics(session))
+    return PlainTextResponse(body, media_type=PROMETHEUS_CONTENT_TYPE)
 
 
 @app.post("/v1/accounts", response_model=AccountResponse, status_code=status.HTTP_201_CREATED)
