@@ -103,21 +103,20 @@ def collect_outbox_metrics(session: Session) -> OutboxMetricsSnapshot:
     clamped_retry_expr = case((retry_expr > 0, retry_expr), else_=0)
 
     stmt = select(
-        func.coalesce(
-            func.sum(case((OutboxEvent.status == "processed", 1), else_=0)), 0
-        ).label("processed_total"),
+        func.coalesce(func.sum(case((OutboxEvent.status == "processed", 1), else_=0)), 0).label(
+            "processed_total"
+        ),
         func.coalesce(func.sum(clamped_retry_expr), 0).label("retried_total"),
         func.coalesce(
             func.sum(
-                case((OutboxEvent.status == "dead_letter", 1), else_=0)
-                + OutboxEvent.manual_retries
+                case((OutboxEvent.status == "dead_letter", 1), else_=0) + OutboxEvent.manual_retries
             ),
             0,
         ).label("dead_lettered_total"),
         func.coalesce(func.sum(OutboxEvent.manual_retries), 0).label("redriven_total"),
-        func.coalesce(
-            func.sum(case((OutboxEvent.status == "pending", 1), else_=0)), 0
-        ).label("backlog"),
+        func.coalesce(func.sum(case((OutboxEvent.status == "pending", 1), else_=0)), 0).label(
+            "backlog"
+        ),
     )
     if session.in_transaction():
         row = session.execute(stmt).one()
