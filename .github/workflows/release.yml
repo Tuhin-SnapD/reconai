@@ -1,0 +1,38 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build source archive
+        run: |
+          git archive --format=tar.gz --prefix=reconai-${GITHUB_REF_NAME}/ \
+            -o reconai-${GITHUB_REF_NAME}.tar.gz HEAD
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: reconai-${{ github.ref_name }}.tar.gz
+
+      - name: Publish artefacts to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" \
+              --title "$GITHUB_REF_NAME" \
+              --notes-file CHANGELOG.md \
+              --verify-tag
+          gh release upload "$GITHUB_REF_NAME" reconai-*.tar.gz --clobber
