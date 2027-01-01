@@ -6,6 +6,33 @@ ReconAI is designed to make payment processing, accounting, settlement reconcili
 
 > **Project status:** Phases 1 and 2 are implemented: the immutable ledger foundation, signed payment webhook intake, an idempotent payment lifecycle, a transactional database outbox worker, and an operations dashboard. Settlement reconciliation, AI investigation, and human approvals remain planned phases.
 
+## The short version
+
+**Problem.** Payment webhooks arrive twice, out of order, or with a signature you cannot trust, and the ledger underneath still has to balance. Retrofitting that into an application database is where double-counted captures come from.
+
+**Number.** **34 tests pass on SQLite in 14 seconds**, covering balanced postings, duplicate delivery, signed intake, outbox retries and dead-letter redrive; 6 more run against PostgreSQL and are skipped unless you point `TEST_DATABASE_URL` at one. Reproduce:
+
+```bash
+python -m pip install -e ".[dev]"
+PYTHONPATH=backend python -m pytest
+```
+
+**For.** Backend engineers building payment intake and a double-entry ledger who want the invariants enforced by the database and the tests, not by convention.
+
+**Demo.** `docker compose up --build`, then `http://localhost:8000/` for the operations dashboard (ledger, accounts, payments) and `/docs` for the API.
+
+**Status, plainly.** Phases 1 and 2 are built: ledger accounts and balanced postings, signed webhook intake, idempotent payment lifecycle, transactional outbox worker, dead-letter redrive. Settlement reconciliation, AI investigation and role-based approvals are not built yet. If you need reconciliation today, use something that has it.
+
+### Instead of
+
+| Instead of | Use it when | This is for |
+|---|---|---|
+| An existing ledger platform (Blnk, Formance and similar) | You want a ledger service to adopt as-is | Payment event intake, idempotency and outbox semantics written in your own Python service, with the schema and tests in front of you |
+| Recording postings in application tables | You have one payment provider and no reconciliation requirement | Deferred balance constraints, immutable posted entries and duplicate-event handling enforced in the database |
+| A spreadsheet reconciliation | Volume is tiny and a human checks it | An auditable trail from webhook to ledger entry that a reviewer can replay |
+
+---
+
 ## Product goals
 
 - Preserve financial correctness with balanced, immutable, double-entry journals.
