@@ -11,17 +11,17 @@
   "dependencies": {
     "@vitejs/plugin-react": "^6.4.0",
     "lucide-react": "^1.96.0",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
+    "react": "^19",
+    "react-dom": "^19",
     "vite": "^8.4.6"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4.3.5",
-    "@types/react": "^18.3.18",
-    "@types/react-dom": "^18.3.5",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
     "autoprefixer": "^10.4.20",
     "postcss": "^8.4.49",
     "tailwindcss": "^4.3.5",
-    "typescript": "~7.1.2"
+    "typescript": "~7.1.2",
+    "@tailwindcss/postcss": "^4.3.5"
   }
 }
